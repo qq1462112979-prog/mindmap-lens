@@ -70,11 +70,11 @@ export default class MindMapStudioPlugin extends Plugin {
 
     this.addSettingTab(new MindMapStudioSettingTab(this.app, this));
 
-    console.log("MindMap Studio loaded");
+    console.log("MindMap Lens loaded");
   }
 
   onunload(): void {
-    console.log("MindMap Studio unloaded");
+    console.log("MindMap Lens unloaded");
   }
 
   async activateMarkdownMindMapView(): Promise<MarkdownMindMapView | null> {

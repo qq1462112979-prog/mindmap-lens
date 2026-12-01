@@ -20,7 +20,7 @@ export class MindMapStudioSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "MindMap Studio 设置" });
+    containerEl.createEl("h2", { text: "MindMap Lens 设置" });
 
     new Setting(containerEl)
       .setName("Markdown 默认分层模式")

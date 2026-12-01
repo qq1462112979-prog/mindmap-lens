@@ -3,7 +3,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const DEFAULT_VAULT_PLUGIN_DIR =
-  "e:\\总布置笔记\\.obsidian\\plugins\\mindmap-studio";
+  "e:\\总布置笔记\\.obsidian\\plugins\\mindmap-lens";
 const ARTIFACTS = ["main.js", "manifest.json", "styles.css"];
 
 /**
@@ -33,7 +33,7 @@ export function syncToVault(
   }
 
   console.log(
-    `[mindmap-studio] 已同步到 ${targetPluginDir}：${copied.join(", ")}${
+    `[mindmap-lens] 已同步到 ${targetPluginDir}：${copied.join(", ")}${
       missing.length > 0 ? `（跳过缺失文件：${missing.join(", ")}）` : ""
     }`
   );
@@ -49,7 +49,7 @@ if (isDirectRun) {
     syncToVault();
   } catch (err) {
     console.error(
-      `[mindmap-studio] 同步失败：${err instanceof Error ? err.message : String(err)}`
+      `[mindmap-lens] 同步失败：${err instanceof Error ? err.message : String(err)}`
     );
     process.exit(1);
   }

@@ -14,7 +14,7 @@ const syncPlugin = {
           syncToVault();
         } catch (err) {
           console.warn(
-            `[mindmap-studio] 跳过同步：${err instanceof Error ? err.message : String(err)}`
+            `[mindmap-lens] 跳过同步：${err instanceof Error ? err.message : String(err)}`
           );
         }
       }

@@ -183,3 +183,12 @@
    - 新增 [versions.json](file:///f:/CustomTools/mindmap-studio/versions.json)（映射 `"0.1.0": "1.5.0"`）与 [LICENSE](file:///f:/CustomTools/mindmap-studio/LICENSE)（MIT）。
 2. **工作区清理**
    - 还原 `README.md`、`src/parsers/opml.ts`、`src/views/ControlsBar.ts` 的无意义末尾空行改动。
+
+---
+
+## 2026-12-02 · 品牌与插件 ID 统一更名为 MindMap Lens（`mindmap-lens`）
+
+### 更名原因与变更范围
+- 原名 `mindmap-studio` 在 GitHub 已有同名及相近命名仓库，为避免公开冲突，彻底更名为 **MindMap Lens**（`mindmap-lens`）。
+- 同步更新 [manifest.json](file:///f:/CustomTools/mindmap-studio/manifest.json)、[package.json](file:///f:/CustomTools/mindmap-studio/package.json)、[package-lock.json](file:///f:/CustomTools/mindmap-studio/package-lock.json)、视图类型 ID（`mindmap-lens-xmind` / `mindmap-lens-markdown`）、设置页与日志文案、[sync-to-vault.mjs](file:///f:/CustomTools/mindmap-studio/scripts/sync-to-vault.mjs)、[README.md](file:///f:/CustomTools/mindmap-studio/README.md) 及 [AGENTS.md](file:///f:/CustomTools/mindmap-studio/AGENTS.md)。
+- 内部 CSS 类名前缀保持 `mms-` 不变，避免大规模选择器改动引入样式回归；测试库同步迁徙 `data.json` 与 `community-plugins.json` 启用项至 `mindmap-lens`。

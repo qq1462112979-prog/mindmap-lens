@@ -23,7 +23,7 @@ import { highlightEditorLine } from "./editorHighlight";
 import { openMindNodeLink } from "./linkOpener";
 import { OutlineRenderer } from "./OutlineRenderer";
 
-export const VIEW_TYPE_MARKDOWN_MINDMAP = "mindmap-studio-markdown";
+export const VIEW_TYPE_MARKDOWN_MINDMAP = "mindmap-lens-markdown";
 
 /**
  * Markdown 笔记实时导图联动视图：

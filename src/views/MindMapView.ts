@@ -17,7 +17,7 @@ import { renderControlsBar } from "./ControlsBar";
 import { openMindNodeLink } from "./linkOpener";
 import { OutlineRenderer } from "./OutlineRenderer";
 
-export const VIEW_TYPE_XMIND = "mindmap-studio-xmind";
+export const VIEW_TYPE_XMIND = "mindmap-lens-xmind";
 
 /**
  * 外部导图文件离线阅读视图（支持 .xmind、.opml、.mm，复用筛选/样式控制面板与懒加载画布）
@@ -79,7 +79,7 @@ export class XMindFileView extends FileView {
   }
 
   getDisplayText(): string {
-    if (!this.file) return "MindMap Studio";
+    if (!this.file) return "MindMap Lens";
     const ext = this.file.extension.toUpperCase();
     return `${ext}: ${this.file.basename}`;
   }

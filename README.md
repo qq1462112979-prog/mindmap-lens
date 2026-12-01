@@ -1,4 +1,4 @@
-# MindMap Studio
+# MindMap Lens
 
 100% 纯本地离线的 Obsidian 思维导图插件，整合外部导图阅读（`.xmind` / `.opml` / `.mm`）与库内 Markdown 笔记实时导图预览。
 

@@ -173,3 +173,13 @@
 - `npm test`：5/5 用例全部通过。
 - `npm run build`（含 `tsc -noEmit -skipLibCheck`）：零错误通过。
 - `npm run sync`：已将 `main.js`（74352 bytes）、`manifest.json`、`styles.css`（13912 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。
+
+---
+
+## 2026-12-02 · v0.1.0 定版准备
+
+### 本次完成内容
+1. **Obsidian 插件发版文件补全**
+   - 新增 [versions.json](file:///f:/CustomTools/mindmap-studio/versions.json)（映射 `"0.1.0": "1.5.0"`）与 [LICENSE](file:///f:/CustomTools/mindmap-studio/LICENSE)（MIT）。
+2. **工作区清理**
+   - 还原 `README.md`、`src/parsers/opml.ts`、`src/views/ControlsBar.ts` 的无意义末尾空行改动。

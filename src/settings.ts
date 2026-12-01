@@ -1,6 +1,12 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type MindMapStudioPlugin from "./main";
-import { LayoutDirection, LineStyle, MarkdownSplitMode } from "./types";
+import {
+  ColorTheme,
+  LayoutDirection,
+  LineStyle,
+  MarkdownSplitMode,
+  NodeSpacing,
+} from "./types";
 
 export class MindMapStudioSettingTab extends PluginSettingTab {
   private readonly plugin: MindMapStudioPlugin;
@@ -97,6 +103,37 @@ export class MindMapStudioSettingTab extends PluginSettingTab {
           .setDynamicTooltip()
           .onChange(async (value) => {
             this.plugin.settings.nodeMaxWidth = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("节点间距")
+      .setDesc("调整导图节点间的横向与纵向间距")
+      .addDropdown((dd) =>
+        dd
+          .addOption("compact", "紧凑")
+          .addOption("normal", "标准（推荐）")
+          .addOption("relaxed", "宽松")
+          .setValue(this.plugin.settings.nodeSpacing)
+          .onChange(async (value) => {
+            this.plugin.settings.nodeSpacing = value as NodeSpacing;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("导图配色方案")
+      .setDesc("选择跟随 Obsidian 当前主题或使用内置配色")
+      .addDropdown((dd) =>
+        dd
+          .addOption("obsidian", "跟随 Obsidian 主题")
+          .addOption("ocean", "深海蓝青")
+          .addOption("forest", "松林绿意")
+          .addOption("sunset", "暖阳琥珀")
+          .setValue(this.plugin.settings.colorTheme)
+          .onChange(async (value) => {
+            this.plugin.settings.colorTheme = value as ColorTheme;
             await this.plugin.saveSettings();
           })
       );

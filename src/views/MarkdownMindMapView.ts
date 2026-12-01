@@ -9,11 +9,13 @@ import type MindMapStudioPlugin from "../main";
 import { parseMarkdownToSheet } from "../parsers/markdown";
 import { transformSheet } from "../pipeline/transform";
 import {
+  ColorTheme,
   LayoutDirection,
   LineStyle,
   MarkdownSplitMode,
   MindNode,
   MindSheet,
+  NodeSpacing,
 } from "../types";
 import { CanvasRenderer } from "./CanvasRenderer";
 import { highlightEditorLine } from "./editorHighlight";
@@ -24,7 +26,7 @@ export const VIEW_TYPE_MARKDOWN_MINDMAP = "mindmap-studio-markdown";
 
 /**
  * Markdown 笔记实时导图联动视图：
- * 支持自动跟随当前活动 .md 笔记、编辑防抖刷新、自定义分层/筛选/样式管线、点击节点跳回源码行。
+ * 支持自动跟随当前活动 .md 笔记、编辑防抖刷新、单笔记偏好持久化、自定义分层/筛选/样式管线、导出 SVG/PNG 与点击跳回源码行。
  */
 export class MarkdownMindMapView extends ItemView {
   private readonly plugin: MindMapStudioPlugin;
@@ -37,6 +39,8 @@ export class MarkdownMindMapView extends ItemView {
   private splitMode: MarkdownSplitMode;
   private layoutDirection: LayoutDirection;
   private lineStyle: LineStyle;
+  private nodeSpacing: NodeSpacing;
+  private colorTheme: ColorTheme;
   private fontSize: number;
 
   private filterQuery = "";
@@ -73,6 +77,8 @@ export class MarkdownMindMapView extends ItemView {
     this.splitMode = plugin.settings.markdownSplitMode;
     this.layoutDirection = plugin.settings.layoutDirection;
     this.lineStyle = plugin.settings.lineStyle;
+    this.nodeSpacing = plugin.settings.nodeSpacing;
+    this.colorTheme = plugin.settings.colorTheme;
     this.fontSize = plugin.settings.fontSize;
     this.onKeyDownBound = this.handleKeyDown.bind(this);
   }
@@ -130,21 +136,51 @@ export class MarkdownMindMapView extends ItemView {
     this.contentEl.empty();
   }
 
-  async bindFile(file: TFile): Promise<void> {
+  async bindFile(file: TFile, forceReapplyPrefs = true): Promise<void> {
     if (file.extension !== "md") return;
     const isNewFile = !this.activeFile || this.activeFile.path !== file.path;
     this.activeFile = file;
 
-    if (isNewFile) {
+    if (isNewFile && forceReapplyPrefs) {
+      this.loadNotePreferences(file.path);
       this.focusNodeId = null;
       this.expandedIds.clear();
       this.selectedNodeId = null;
       this.canvasRenderer.resetViewport();
+      this.refreshControlsPanel();
     }
 
     const content = await this.app.vault.cachedRead(file);
     this.rebuildTree(content, isNewFile);
     this.updateHeaderLabel();
+  }
+
+  private loadNotePreferences(filePath: string): void {
+    const prefs = this.plugin.getNotePreferences(filePath);
+    const s = this.plugin.settings;
+    this.splitMode = prefs.splitMode ?? s.markdownSplitMode;
+    this.layoutDirection = prefs.layoutDirection ?? s.layoutDirection;
+    this.lineStyle = prefs.lineStyle ?? s.lineStyle;
+    this.nodeSpacing = prefs.nodeSpacing ?? s.nodeSpacing;
+    this.colorTheme = prefs.colorTheme ?? s.colorTheme;
+    this.maxDepth = prefs.maxDepth !== undefined ? prefs.maxDepth : null;
+    this.hideNotes = prefs.hideNotes ?? false;
+    this.onlyUncheckedTodo = prefs.onlyUncheckedTodo ?? false;
+    this.fontSize = s.fontSize;
+  }
+
+  private persistNotePreferences(): void {
+    if (!this.activeFile) return;
+    void this.plugin.updateNotePreferences(this.activeFile.path, {
+      splitMode: this.splitMode,
+      layoutDirection: this.layoutDirection,
+      lineStyle: this.lineStyle,
+      nodeSpacing: this.nodeSpacing,
+      colorTheme: this.colorTheme,
+      maxDepth: this.maxDepth,
+      hideNotes: this.hideNotes,
+      onlyUncheckedTodo: this.onlyUncheckedTodo,
+    });
   }
 
   private scheduleRefreshFromText(text: string): void {
@@ -191,7 +227,6 @@ export class MarkdownMindMapView extends ItemView {
           (this.filterQuery || this.onlyUncheckedTodo) &&
           node.children.length > 0
         ) {
-          // 筛选模式下自动展开命中路径
           this.expandedIds.add(node.id);
         }
         for (const c of node.children) walk(c);
@@ -348,6 +383,32 @@ export class MarkdownMindMapView extends ItemView {
       }
     });
 
+    const exportSvgBtn = rightGroup.createEl("button", {
+      cls: "mms-btn",
+      text: "SVG",
+      title: "导出当前可见导图为 SVG 文件",
+    });
+    exportSvgBtn.addEventListener("click", () => {
+      if (this.viewMode !== "mindmap") {
+        new Notice("请先切换到「导图」视图再导出");
+        return;
+      }
+      this.canvasRenderer.exportSvg(this.activeFile?.basename || "mindmap");
+    });
+
+    const exportPngBtn = rightGroup.createEl("button", {
+      cls: "mms-btn",
+      text: "PNG",
+      title: "导出当前可见导图为高清 PNG 图片",
+    });
+    exportPngBtn.addEventListener("click", () => {
+      if (this.viewMode !== "mindmap") {
+        new Notice("请先切换到「导图」视图再导出");
+        return;
+      }
+      void this.canvasRenderer.exportPng(this.activeFile?.basename || "mindmap");
+    });
+
     const toggleControlsBtn = rightGroup.createEl("button", {
       cls: `mms-btn ${this.showControls ? "mms-btn-primary" : ""}`,
       text: "筛选/样式",
@@ -373,6 +434,12 @@ export class MarkdownMindMapView extends ItemView {
     this.bodyEl = this.contentEl.createDiv({ cls: "mms-body" });
   }
 
+  private refreshControlsPanel(): void {
+    if (!this.controlsEl) return;
+    this.controlsEl.empty();
+    this.buildControlsPanel(this.controlsEl);
+  }
+
   private buildControlsPanel(panel: HTMLElement): void {
     // 分层模式
     const splitWrap = panel.createDiv({ cls: "mms-control-item" });
@@ -391,8 +458,9 @@ export class MarkdownMindMapView extends ItemView {
     }
     splitSelect.addEventListener("change", () => {
       this.splitMode = splitSelect.value as MarkdownSplitMode;
+      this.persistNotePreferences();
       if (this.activeFile) {
-        void this.bindFile(this.activeFile);
+        void this.bindFile(this.activeFile, false);
       }
     });
 
@@ -412,6 +480,7 @@ export class MarkdownMindMapView extends ItemView {
     }
     dirSelect.addEventListener("change", () => {
       this.layoutDirection = dirSelect.value as LayoutDirection;
+      this.persistNotePreferences();
       this.renderBody();
     });
 
@@ -431,6 +500,50 @@ export class MarkdownMindMapView extends ItemView {
     }
     lineSelect.addEventListener("change", () => {
       this.lineStyle = lineSelect.value as LineStyle;
+      this.persistNotePreferences();
+      this.renderBody();
+    });
+
+    // 节点间距
+    const spaceWrap = panel.createDiv({ cls: "mms-control-item" });
+    spaceWrap.createSpan({ cls: "mms-control-label", text: "间距:" });
+    const spaceSelect = spaceWrap.createEl("select", { cls: "mms-select" });
+    for (const opt of [
+      { value: "compact", label: "紧凑" },
+      { value: "normal", label: "标准" },
+      { value: "relaxed", label: "宽松" },
+    ]) {
+      const el = spaceSelect.createEl("option", {
+        value: opt.value,
+        text: opt.label,
+      });
+      if (opt.value === this.nodeSpacing) el.selected = true;
+    }
+    spaceSelect.addEventListener("change", () => {
+      this.nodeSpacing = spaceSelect.value as NodeSpacing;
+      this.persistNotePreferences();
+      this.renderBody();
+    });
+
+    // 配色方案
+    const themeWrap = panel.createDiv({ cls: "mms-control-item" });
+    themeWrap.createSpan({ cls: "mms-control-label", text: "配色:" });
+    const themeSelect = themeWrap.createEl("select", { cls: "mms-select" });
+    for (const opt of [
+      { value: "obsidian", label: "跟随主题" },
+      { value: "ocean", label: "深海蓝青" },
+      { value: "forest", label: "松林绿意" },
+      { value: "sunset", label: "暖阳琥珀" },
+    ]) {
+      const el = themeSelect.createEl("option", {
+        value: opt.value,
+        text: opt.label,
+      });
+      if (opt.value === this.colorTheme) el.selected = true;
+    }
+    themeSelect.addEventListener("change", () => {
+      this.colorTheme = themeSelect.value as ColorTheme;
+      this.persistNotePreferences();
       this.renderBody();
     });
 
@@ -455,6 +568,7 @@ export class MarkdownMindMapView extends ItemView {
     }
     depthSelect.addEventListener("change", () => {
       this.maxDepth = depthSelect.value ? Number(depthSelect.value) : null;
+      this.persistNotePreferences();
       this.applyTransformAndRender(false);
     });
 
@@ -483,6 +597,7 @@ export class MarkdownMindMapView extends ItemView {
     todoLabel.createSpan({ text: "仅未完成待办" });
     todoCheck.addEventListener("change", () => {
       this.onlyUncheckedTodo = todoCheck.checked;
+      this.persistNotePreferences();
       this.applyTransformAndRender(false);
     });
 
@@ -493,6 +608,7 @@ export class MarkdownMindMapView extends ItemView {
     noteLabel.createSpan({ text: "隐藏正文备注" });
     noteCheck.addEventListener("change", () => {
       this.hideNotes = noteCheck.checked;
+      this.persistNotePreferences();
       this.applyTransformAndRender(false);
     });
   }
@@ -535,6 +651,8 @@ export class MarkdownMindMapView extends ItemView {
         lineStyle: this.lineStyle,
         fontSize: this.fontSize,
         nodeMaxWidth: this.plugin.settings.nodeMaxWidth,
+        nodeSpacing: this.nodeSpacing,
+        colorTheme: this.colorTheme,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
           void this.jumpToSourceLine(node);
@@ -705,4 +823,3 @@ export class MarkdownMindMapView extends ItemView {
     this.renderBody(nodeId);
   }
 }
-

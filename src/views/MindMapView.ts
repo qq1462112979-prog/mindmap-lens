@@ -299,6 +299,32 @@ export class XMindFileView extends FileView {
       }
     });
 
+    const exportSvgBtn = rightGroup.createEl("button", {
+      cls: "mms-btn",
+      text: "SVG",
+      title: "导出当前可见导图为 SVG 文件",
+    });
+    exportSvgBtn.addEventListener("click", () => {
+      if (this.viewMode !== "mindmap") {
+        new Notice("请先切换到「导图」视图再导出");
+        return;
+      }
+      this.canvasRenderer.exportSvg(this.file?.basename || "xmind");
+    });
+
+    const exportPngBtn = rightGroup.createEl("button", {
+      cls: "mms-btn",
+      text: "PNG",
+      title: "导出当前可见导图为高清 PNG 图片",
+    });
+    exportPngBtn.addEventListener("click", () => {
+      if (this.viewMode !== "mindmap") {
+        new Notice("请先切换到「导图」视图再导出");
+        return;
+      }
+      void this.canvasRenderer.exportPng(this.file?.basename || "xmind");
+    });
+
     const extBtn = rightGroup.createEl("button", {
       cls: "mms-btn",
       text: "外部打开",
@@ -483,6 +509,8 @@ export class XMindFileView extends FileView {
         lineStyle: this.plugin.settings.lineStyle,
         fontSize: this.plugin.settings.fontSize,
         nodeMaxWidth: this.plugin.settings.nodeMaxWidth,
+        nodeSpacing: this.plugin.settings.nodeSpacing,
+        colorTheme: this.plugin.settings.colorTheme,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
         },

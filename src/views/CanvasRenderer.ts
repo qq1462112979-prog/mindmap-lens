@@ -1,4 +1,11 @@
-import { LayoutDirection, LineStyle, MindNode } from "../types";
+import { Notice } from "obsidian";
+import {
+  ColorTheme,
+  LayoutDirection,
+  LineStyle,
+  MindNode,
+  NodeSpacing,
+} from "../types";
 
 export interface NodeSize {
   w: number;
@@ -41,6 +48,8 @@ export interface CanvasRenderOptions {
   lineStyle?: LineStyle;
   fontSize?: number;
   nodeMaxWidth?: number;
+  nodeSpacing?: NodeSpacing;
+  colorTheme?: ColorTheme;
   onSelectNode: (node: MindNode) => void;
   onToggleExpand: (nodeId: string) => void;
   onFocusSubtree?: (node: MindNode) => void;
@@ -53,10 +62,16 @@ interface VisibleDomEntry {
   toggleBtn: HTMLButtonElement | null;
 }
 
+const SPACING_PRESETS: Record<NodeSpacing, { hGap: number; vGap: number }> = {
+  compact: { hGap: 42, vGap: 10 },
+  normal: { hGap: 60, vGap: 18 },
+  relaxed: { hGap: 82, vGap: 28 },
+};
+
 /**
  * 懒加载树形/平衡导图画布渲染器：
  * 先批量渲染可见节点 DOM 并测量真实宽高，再进行树形排版与 SVG 连线绘制，
- * 从根本上杜绝折行导致的节点框重叠与连线未居中问题。
+ * 支持方向键/空格导航、主题配色、间距调节及本地离线导出 SVG/PNG。
  */
 export class CanvasRenderer {
   private scale = 1;
@@ -71,6 +86,10 @@ export class CanvasRenderer {
 
   private lastLayout: TreeLayoutResult | null = null;
   private lastViewport: HTMLElement | null = null;
+  private lastStage: HTMLElement | null = null;
+  private lastOptions: CanvasRenderOptions | null = null;
+  private lastDomMap = new Map<string, HTMLElement>();
+  private lastItemMap = new Map<string, LayoutItem>();
   private applyTransformFn: (() => void) | null = null;
 
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
@@ -90,6 +109,10 @@ export class CanvasRenderer {
     window.removeEventListener("pointerup", this.onPointerUpBound);
     this.lastLayout = null;
     this.lastViewport = null;
+    this.lastStage = null;
+    this.lastOptions = null;
+    this.lastDomMap.clear();
+    this.lastItemMap.clear();
     this.applyTransformFn = null;
   }
 
@@ -131,14 +154,23 @@ export class CanvasRenderer {
       lineStyle = "bezier",
       fontSize = 14,
       nodeMaxWidth = 320,
+      nodeSpacing = "normal",
+      colorTheme = "obsidian",
       onSelectNode,
       onToggleExpand,
       onFocusSubtree,
       onOpenLink,
     } = options;
 
+    this.lastOptions = options;
+    this.lastDomMap.clear();
+    this.lastItemMap.clear();
+
     const viewport = container.createDiv({ cls: "mms-canvas-viewport" });
+    viewport.tabIndex = 0;
+
     const stage = viewport.createDiv({ cls: "mms-canvas-stage" });
+    stage.dataset.mmsTheme = colorTheme;
     stage.style.setProperty("--mms-node-font-size", `${fontSize}px`);
     stage.style.setProperty("--mms-node-max-width", `${nodeMaxWidth}px`);
     // 测量阶段给予充足横向空间，避免窄侧边栏导致节点意外折行
@@ -212,11 +244,9 @@ export class CanvasRenderer {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         if (this.dragMoved) return;
+        viewport.focus({ preventScroll: true });
+        this.selectNodeVisual(node.id);
         onSelectNode(node);
-        stage
-          .querySelectorAll(".mms-node.is-selected")
-          .forEach((n) => n.removeClass("is-selected"));
-        el.addClass("is-selected");
         this.renderInspector(viewport, node, onFocusSubtree, onOpenLink);
       });
 
@@ -244,6 +274,7 @@ export class CanvasRenderer {
       const entry: VisibleDomEntry = { node, el, toggleBtn };
       domEntries.push(entry);
       domEntryMap.set(node.id, entry);
+      this.lastDomMap.set(node.id, el);
 
       if (isExpanded) {
         for (const child of node.children) {
@@ -254,7 +285,7 @@ export class CanvasRenderer {
 
     collectAndCreate(rootTopic);
 
-    // 2. 单次批量读取所有可见节点的真实渲染尺寸（使用 getBoundingClientRect 精确浮点尺寸向上取整，避免 offsetWidth 整数舍入引发二次折行）
+    // 2. 单次批量读取所有可见节点的真实渲染尺寸（精确浮点向上取整，防止二次折行）
     const sizeMap = new Map<string, NodeSize>();
     for (const entry of domEntries) {
       const rect = entry.el.getBoundingClientRect();
@@ -269,12 +300,14 @@ export class CanvasRenderer {
       rootTopic,
       expandedIds,
       sizeMap,
-      layoutDirection
+      layoutDirection,
+      nodeSpacing
     );
 
-    // 4. 批量写入坐标（保留 CSS max-content 自适应宽度，绝不覆盖写回截断宽度）并更新折叠按钮左右侧定位
+    // 4. 批量写入坐标并更新折叠按钮左右侧定位
     let centerTargetItem: LayoutItem | null = null;
     for (const item of layout.items) {
+      this.lastItemMap.set(item.node.id, item);
       if (centerOnNodeId && item.node.id === centerOnNodeId) {
         centerTargetItem = item;
       }
@@ -355,6 +388,7 @@ export class CanvasRenderer {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (target && target.closest("button, a, .mms-inspector")) return;
+      viewport.focus({ preventScroll: true });
       this.isDragging = true;
       this.dragMoved = false;
       this.dragStartX = e.clientX;
@@ -362,6 +396,10 @@ export class CanvasRenderer {
       this.dragStartPanX = this.panX;
       this.dragStartPanY = this.panY;
       viewport.addClass("is-dragging");
+    });
+
+    viewport.addEventListener("keydown", (e) => {
+      this.handleCanvasKeyDown(e);
     });
 
     viewport.addEventListener(
@@ -408,7 +446,340 @@ export class CanvasRenderer {
 
     this.lastLayout = layout;
     this.lastViewport = viewport;
+    this.lastStage = stage;
     this.applyTransformFn = applyTransform;
+  }
+
+  /**
+   * 导出当前已展开的导图画布为纯本地 SVG 文件
+   */
+  exportSvg(filenameBase: string): void {
+    const svgString = this.buildStandaloneSvg();
+    if (!svgString) {
+      new Notice("当前没有可导出的导图画布");
+      return;
+    }
+    const blob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+    this.triggerDownload(blob, `${sanitizeFilename(filenameBase)}.svg`);
+    new Notice("已导出 SVG 导图");
+  }
+
+  /**
+   * 导出当前已展开的导图画布为纯本地高清 PNG 图片（2x）
+   */
+  async exportPng(filenameBase: string): Promise<void> {
+    const svgString = this.buildStandaloneSvg();
+    if (!svgString || !this.lastLayout) {
+      new Notice("当前没有可导出的导图画布");
+      return;
+    }
+
+    const { width, height } = this.lastLayout;
+    const pixelRatio = Math.min(2, Math.max(1, window.devicePixelRatio || 2));
+    const maxDim = 8192;
+    const safeRatio = Math.min(
+      pixelRatio,
+      maxDim / Math.max(width, 1),
+      maxDim / Math.max(height, 1)
+    );
+
+    const svgBlob = new Blob([svgString], {
+      type: "image/svg+xml;charset=utf-8",
+    });
+    const url = URL.createObjectURL(svgBlob);
+
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error("SVG 渲染为图片失败"));
+        image.src = url;
+      });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * safeRatio));
+      canvas.height = Math.max(1, Math.round(height * safeRatio));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
+
+      ctx.scale(safeRatio, safeRatio);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const pngBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("PNG 编码失败"));
+        }, "image/png");
+      });
+      this.triggerDownload(pngBlob, `${sanitizeFilename(filenameBase)}.png`);
+      new Notice("已导出 PNG 导图");
+    } catch (err) {
+      new Notice(
+        `导出 PNG 失败：${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  private buildStandaloneSvg(): string | null {
+    if (!this.lastLayout || !this.lastViewport || !this.lastStage) return null;
+
+    const layout = this.lastLayout;
+    const lineStyle = this.lastOptions?.lineStyle ?? "bezier";
+    const viewportStyle = getComputedStyle(this.lastViewport);
+    const bgColor = viewportStyle.backgroundColor || "#ffffff";
+
+    const stageSvg = this.lastStage.querySelector(".mms-edges-svg");
+    const edgePaths = stageSvg
+      ? Array.from(stageSvg.querySelectorAll("path.mms-edge"))
+      : [];
+
+    const edgeMarkup = layout.edges
+      .map((edge, idx) => {
+        const mx = (edge.fromX + edge.toX) / 2;
+        const d =
+          lineStyle === "orthogonal"
+            ? `M ${edge.fromX} ${edge.fromY} L ${mx} ${edge.fromY} L ${mx} ${edge.toY} L ${edge.toX} ${edge.toY}`
+            : `M ${edge.fromX} ${edge.fromY} C ${mx} ${edge.fromY}, ${mx} ${edge.toY}, ${edge.toX} ${edge.toY}`;
+        const domEdge = edgePaths[idx];
+        const cs = domEdge ? getComputedStyle(domEdge) : null;
+        const stroke = cs?.stroke || "#888888";
+        const strokeWidth = cs?.strokeWidth || "1.8px";
+        const opacity = cs?.opacity || "0.8";
+        return `<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${escapeXml(strokeWidth)}" opacity="${escapeXml(opacity)}" />`;
+      })
+      .join("\n");
+
+    const measureCanvas = document.createElement("canvas");
+    const measureCtx = measureCanvas.getContext("2d");
+
+    const nodeMarkup = layout.items
+      .map((item) => {
+        const el = this.lastDomMap.get(item.node.id);
+        const cs = el ? getComputedStyle(el) : null;
+        const fill = cs?.backgroundColor || "#ffffff";
+        const stroke = cs?.borderColor || "#cccccc";
+        const textEl = el?.querySelector(".mms-node-title");
+        const tcs = textEl ? getComputedStyle(textEl) : cs;
+        const textColor = tcs?.color || "#222222";
+        const fontSizePx = parseFloat(tcs?.fontSize || "14") || 14;
+        const fontWeight = tcs?.fontWeight || "400";
+        const fontFamily = tcs?.fontFamily || "sans-serif";
+        const radius = item.node.depth === 0 ? 10 : 8;
+
+        const prefix =
+          typeof item.node.checked === "boolean"
+            ? item.node.checked
+              ? "☑ "
+              : "☐ "
+            : "";
+        const fullText = prefix + item.node.title;
+        const maxTextW = Math.max(40, item.w - 26);
+
+        const lines = wrapTextLines(
+          fullText,
+          maxTextW,
+          measureCtx,
+          `${fontWeight} ${fontSizePx}px ${fontFamily}`
+        );
+        const lineHeight = fontSizePx * 1.45;
+        const totalTextH = lines.length * lineHeight;
+        const startY =
+          item.y + Math.max(10, (item.h - totalTextH) / 2) + fontSizePx * 0.9;
+
+        const tspans = lines
+          .map(
+            (line, i) =>
+              `<tspan x="${item.x + 12}" y="${(startY + i * lineHeight).toFixed(1)}">${escapeXml(line)}</tspan>`
+          )
+          .join("");
+
+        const leftAccent =
+          item.node.depth === 1
+            ? `<rect x="${item.x}" y="${item.y}" width="3" height="${item.h}" rx="1.5" fill="${escapeXml(cs?.borderLeftColor || stroke)}" />`
+            : "";
+
+        return `<g>
+  <rect x="${item.x}" y="${item.y}" width="${item.w}" height="${item.h}" rx="${radius}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1" />
+  ${leftAccent}
+  <text font-family="${escapeXml(fontFamily)}" font-size="${fontSizePx}" font-weight="${escapeXml(fontWeight)}" fill="${escapeXml(textColor)}">${tspans}</text>
+</g>`;
+      })
+      .join("\n");
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}">
+  <rect width="100%" height="100%" fill="${escapeXml(bgColor)}" />
+  ${edgeMarkup}
+  ${nodeMarkup}
+</svg>`;
+  }
+
+  private triggerDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  private selectNodeVisual(nodeId: string): void {
+    if (!this.lastStage) return;
+    this.lastStage
+      .querySelectorAll(".mms-node.is-selected")
+      .forEach((n) => n.removeClass("is-selected"));
+    const el = this.lastDomMap.get(nodeId);
+    if (el) el.addClass("is-selected");
+    if (this.lastOptions) {
+      this.lastOptions.selectedNodeId = nodeId;
+    }
+  }
+
+  private ensureItemVisible(item: LayoutItem): void {
+    if (!this.lastViewport || !this.applyTransformFn) return;
+    const rect = this.lastViewport.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const screenLeft = item.x * this.scale + this.panX;
+    const screenRight = (item.x + item.w) * this.scale + this.panX;
+    const screenTop = item.y * this.scale + this.panY;
+    const screenBottom = (item.y + item.h) * this.scale + this.panY;
+    const margin = 48;
+
+    let changed = false;
+    if (screenLeft < margin) {
+      this.panX += margin - screenLeft;
+      changed = true;
+    } else if (screenRight > rect.width - margin) {
+      this.panX -= screenRight - (rect.width - margin);
+      changed = true;
+    }
+
+    if (screenTop < margin) {
+      this.panY += margin - screenTop;
+      changed = true;
+    } else if (screenBottom > rect.height - margin) {
+      this.panY -= screenBottom - (rect.height - margin);
+      changed = true;
+    }
+
+    if (changed) {
+      this.applyTransformFn();
+    }
+  }
+
+  private handleCanvasKeyDown(e: KeyboardEvent): void {
+    const opts = this.lastOptions;
+    if (!opts) return;
+
+    const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+    if (
+      activeTag === "INPUT" ||
+      activeTag === "TEXTAREA" ||
+      activeTag === "SELECT"
+    ) {
+      return;
+    }
+
+    const keys = [
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "Enter",
+      " ",
+    ];
+    if (!keys.includes(e.key)) return;
+
+    const currentId = opts.selectedNodeId ?? opts.rootTopic.id;
+    const currentNode = opts.nodeMap.get(currentId) ?? opts.rootTopic;
+    const currentItem = this.lastItemMap.get(currentNode.id);
+
+    if (e.key === " " || e.key === "Enter") {
+      if (currentNode.children.length > 0) {
+        e.preventDefault();
+        opts.onToggleExpand(currentNode.id);
+      }
+      return;
+    }
+
+    let nextNode: MindNode | null = null;
+    const isLeftBranch =
+      currentNode.depth > 0 && currentItem?.direction === "left";
+
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const goingDeeper =
+        currentNode.depth === 0
+          ? e.key === "ArrowRight" || opts.layoutDirection === "balanced"
+          : isLeftBranch
+            ? e.key === "ArrowLeft"
+            : e.key === "ArrowRight";
+
+      if (goingDeeper) {
+        if (currentNode.depth === 0 && opts.layoutDirection === "balanced") {
+          // 根节点在左右平衡布局下，左右方向键分别优先进对应侧的第一个子节点
+          const sideDir = e.key === "ArrowLeft" ? "left" : "right";
+          if (!opts.expandedIds.has(currentNode.id) && currentNode.children.length > 0) {
+            opts.onToggleExpand(currentNode.id);
+            return;
+          }
+          const sideMatch = currentNode.children.find(
+            (c) => this.lastItemMap.get(c.id)?.direction === sideDir
+          );
+          nextNode = sideMatch ?? currentNode.children[0] ?? null;
+        } else if (currentNode.children.length > 0) {
+          if (!opts.expandedIds.has(currentNode.id)) {
+            opts.onToggleExpand(currentNode.id);
+            return;
+          }
+          nextNode = currentNode.children[0] ?? null;
+        }
+      } else if (currentNode.parentId) {
+        nextNode = opts.nodeMap.get(currentNode.parentId) ?? null;
+      }
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      if (currentNode.parentId) {
+        const parent = opts.nodeMap.get(currentNode.parentId);
+        if (parent) {
+          // 在平衡布局中仅在同侧兄弟间按垂直坐标切换
+          const siblings = parent.children.filter((c) => {
+            if (parent.depth !== 0) return true;
+            return (
+              this.lastItemMap.get(c.id)?.direction === currentItem?.direction
+            );
+          });
+          const idx = siblings.findIndex((c) => c.id === currentNode.id);
+          if (idx >= 0) {
+            const delta = e.key === "ArrowUp" ? -1 : 1;
+            const nextIdx = (idx + delta + siblings.length) % siblings.length;
+            nextNode = siblings[nextIdx] ?? null;
+          }
+        }
+      }
+    }
+
+    if (nextNode && nextNode.id !== currentNode.id) {
+      this.selectNodeVisual(nextNode.id);
+      opts.onSelectNode(nextNode);
+      if (this.lastViewport) {
+        this.renderInspector(
+          this.lastViewport,
+          nextNode,
+          opts.onFocusSubtree,
+          opts.onOpenLink
+        );
+      }
+      const nextItem = this.lastItemMap.get(nextNode.id);
+      if (nextItem) {
+        this.ensureItemVisible(nextItem);
+      }
+    }
   }
 
   private handlePointerMove(e: PointerEvent): void {
@@ -438,10 +809,10 @@ export class CanvasRenderer {
     rootTopic: MindNode,
     expandedIds: Set<string>,
     sizeMap: Map<string, NodeSize>,
-    layoutDirection: LayoutDirection
+    layoutDirection: LayoutDirection,
+    nodeSpacing: NodeSpacing
   ): TreeLayoutResult {
-    const hGap = 60;
-    const vGap = 18;
+    const { hGap, vGap } = SPACING_PRESETS[nodeSpacing] ?? SPACING_PRESETS.normal;
     const pad = 40;
 
     interface MeasuredNode {
@@ -659,4 +1030,40 @@ export class CanvasRenderer {
       panel.createDiv({ cls: "mms-inspector-notes", text: node.notes });
     }
   }
+}
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function sanitizeFilename(name: string): string {
+  return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "mindmap";
+}
+
+function wrapTextLines(
+  text: string,
+  maxWidth: number,
+  ctx: CanvasRenderingContext2D | null,
+  font: string
+): string[] {
+  if (!ctx) return [text];
+  ctx.font = font;
+  const lines: string[] = [];
+  let current = "";
+  for (const ch of text) {
+    const test = current + ch;
+    if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+      lines.push(current);
+      current = ch;
+    } else {
+      current = test;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [text];
 }

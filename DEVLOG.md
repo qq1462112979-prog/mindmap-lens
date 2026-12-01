@@ -104,3 +104,21 @@
 ### 验证与同步
 - `npm run build`（含 `tsc -noEmit -skipLibCheck`）通过；Markdown 链接与 `#tag` 混合解析脚本实测通过。
 - `npm run sync` 已将最新 `main.js`（50224 bytes）、`manifest.json`（273 bytes）、`styles.css`（12146 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。
+
+---
+
+## 2026-12-02 · 阶段三：单笔记偏好记忆、键盘导航、配色间距与本地导出 SVG/PNG
+
+### 本阶段完成内容
+1. **单笔记视图偏好持久化（`types.ts`、`main.ts`、`MarkdownMindMapView.ts`）**
+   - 在 `data.json` 中按笔记路径保存 `splitMode`、`layoutDirection`、`lineStyle`、`nodeSpacing`、`colorTheme`、`maxDepth`、`hideNotes`、`onlyUncheckedTodo`（上限 200 条），切换笔记后自动恢复专属配置。
+   - 修复 `loadSettings` 浅拷贝嵌套对象引用的潜在隐患。
+2. **导图键盘快捷导航（`CanvasRenderer.ts`）**
+   - 画布获得焦点后支持 `ArrowUp`/`ArrowDown` 切换同级兄弟节点、`ArrowLeft`/`ArrowRight` 进入子级或退回父级（自动镜像适配左右平衡导图的左侧分支）、`Space`/`Enter` 展开或折叠当前节点，并自动平移确保选中节点处于视口内。
+3. **多套配色方案与节点间距（`settings.ts`、`styles.css`、`CanvasRenderer.ts`）**
+   - 新增 3 档节点间距（紧凑 / 标准 / 宽松）与 4 套配色方案（跟随 Obsidian 主题 / 深海蓝青 / 松林绿意 / 暖阳琥珀）。
+4. **纯本地导出 SVG / PNG（`CanvasRenderer.ts`、`MindMapView.ts`、`MarkdownMindMapView.ts`）**
+   - 读取当前节点与连线的真实计算样式，纯本地生成自包含 `<svg>` 文件或 2x 高清 `.png` 图片并触发下载，无需任何外网依赖。
+
+### 构建与同步结果
+- `npm run build`（含 `tsc -noEmit -skipLibCheck`）通过；`npm run sync` 已将 `main.js`（62464 bytes）、`manifest.json`（273 bytes）、`styles.css`（13404 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。

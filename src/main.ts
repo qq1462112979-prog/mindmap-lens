@@ -1,6 +1,10 @@
 import { Plugin, WorkspaceLeaf } from "obsidian";
 import { MindMapStudioSettingTab } from "./settings";
-import { DEFAULT_SETTINGS, MindMapStudioSettings } from "./types";
+import {
+  DEFAULT_SETTINGS,
+  MindMapStudioSettings,
+  NoteViewPreferences,
+} from "./types";
 import { highlightedLineField } from "./views/editorHighlight";
 import {
   MarkdownMindMapView,
@@ -77,10 +81,36 @@ export default class MindMapStudioPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const loaded = (await this.loadData()) as
+      | Partial<MindMapStudioSettings>
+      | null;
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...loaded,
+      notePreferences: { ...(loaded?.notePreferences ?? {}) },
+    };
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  getNotePreferences(filePath: string): NoteViewPreferences {
+    return this.settings.notePreferences[filePath] ?? {};
+  }
+
+  async updateNotePreferences(
+    filePath: string,
+    prefs: NoteViewPreferences
+  ): Promise<void> {
+    const map = this.settings.notePreferences;
+    map[filePath] = prefs;
+    const keys = Object.keys(map);
+    if (keys.length > 200) {
+      for (const oldKey of keys.slice(0, keys.length - 200)) {
+        delete map[oldKey];
+      }
+    }
+    await this.saveSettings();
   }
 }

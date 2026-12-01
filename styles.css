@@ -602,3 +602,45 @@
   background-color: rgba(255, 255, 255, 0.22);
   color: var(--text-on-accent);
 }
+
+/* 阶段三：画布聚焦、导图配色方案 */
+.mms-canvas-viewport:focus {
+  outline: none;
+}
+
+.mms-canvas-stage[data-mms-theme="ocean"] {
+  --mms-theme-accent: #0284c7;
+  --mms-theme-accent-soft: rgba(2, 132, 199, 0.14);
+  --mms-theme-on-accent: #ffffff;
+}
+
+.mms-canvas-stage[data-mms-theme="forest"] {
+  --mms-theme-accent: #16a34a;
+  --mms-theme-accent-soft: rgba(22, 163, 74, 0.14);
+  --mms-theme-on-accent: #ffffff;
+}
+
+.mms-canvas-stage[data-mms-theme="sunset"] {
+  --mms-theme-accent: #d97706;
+  --mms-theme-accent-soft: rgba(217, 119, 6, 0.15);
+  --mms-theme-on-accent: #ffffff;
+}
+
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-node.depth-0 {
+  background-color: var(--mms-theme-accent);
+  border-color: var(--mms-theme-accent);
+  color: var(--mms-theme-on-accent);
+}
+
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-node.depth-1 {
+  border-left-color: var(--mms-theme-accent);
+}
+
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-edge.depth-1 {
+  stroke: var(--mms-theme-accent);
+}
+
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-node.is-selected {
+  border-color: var(--mms-theme-accent);
+  box-shadow: 0 0 0 2px var(--mms-theme-accent-soft);
+}

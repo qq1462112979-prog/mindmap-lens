@@ -28,6 +28,8 @@ export type ViewMode = "mindmap" | "outline" | "thumbnail";
 export type MarkdownSplitMode = "mixed" | "headings-only" | "lists-only";
 export type LayoutDirection = "right" | "balanced";
 export type LineStyle = "bezier" | "orthogonal";
+export type NodeSpacing = "compact" | "normal" | "relaxed";
+export type ColorTheme = "obsidian" | "ocean" | "forest" | "sunset";
 
 export interface TransformOptions {
   searchQuery?: string;
@@ -37,6 +39,17 @@ export interface TransformOptions {
   focusNodeId?: string | null;
 }
 
+export interface NoteViewPreferences {
+  splitMode?: MarkdownSplitMode;
+  layoutDirection?: LayoutDirection;
+  lineStyle?: LineStyle;
+  nodeSpacing?: NodeSpacing;
+  colorTheme?: ColorTheme;
+  maxDepth?: number | null;
+  hideNotes?: boolean;
+  onlyUncheckedTodo?: boolean;
+}
+
 export interface MindMapStudioSettings {
   markdownSplitMode: MarkdownSplitMode;
   defaultExpandDepth: number;
@@ -44,6 +57,9 @@ export interface MindMapStudioSettings {
   lineStyle: LineStyle;
   fontSize: number;
   nodeMaxWidth: number;
+  nodeSpacing: NodeSpacing;
+  colorTheme: ColorTheme;
+  notePreferences: Record<string, NoteViewPreferences>;
 }
 
 export const DEFAULT_SETTINGS: MindMapStudioSettings = {
@@ -53,4 +69,7 @@ export const DEFAULT_SETTINGS: MindMapStudioSettings = {
   lineStyle: "bezier",
   fontSize: 14,
   nodeMaxWidth: 320,
+  nodeSpacing: "normal",
+  colorTheme: "obsidian",
+  notePreferences: {},
 };

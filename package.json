@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
-    "typecheck": "tsc -noEmit -skipLibCheck"
+    "typecheck": "tsc -noEmit -skipLibCheck",
+    "sync": "node scripts/sync-to-vault.mjs"
   },
   "keywords": [
     "obsidian",
@@ -23,3 +24,4 @@
     "typescript": "^5.6.0"
   }
 }
+

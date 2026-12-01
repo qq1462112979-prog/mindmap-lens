@@ -11,9 +11,31 @@ export interface MindNode {
   children: MindNode[];
 }
 
+export interface MindSheet {
+  id: string;
+  title: string;
+  rootTopic: MindNode | null;
+  topicCount: number;
+}
+
+export interface ParsedXMindResult {
+  sheets: MindSheet[];
+  thumbnailBytes: Uint8Array | null;
+  thumbnailMimeType: string;
+}
+
+export type ViewMode = "mindmap" | "outline" | "thumbnail";
 export type MarkdownSplitMode = "mixed" | "headings-only" | "lists-only";
 export type LayoutDirection = "right" | "balanced";
 export type LineStyle = "bezier" | "orthogonal";
+
+export interface TransformOptions {
+  searchQuery?: string;
+  onlyUncheckedTodo?: boolean;
+  hideNotes?: boolean;
+  maxDepth?: number | null;
+  focusNodeId?: string | null;
+}
 
 export interface MindMapStudioSettings {
   markdownSplitMode: MarkdownSplitMode;
@@ -21,6 +43,7 @@ export interface MindMapStudioSettings {
   layoutDirection: LayoutDirection;
   lineStyle: LineStyle;
   fontSize: number;
+  nodeMaxWidth: number;
 }
 
 export const DEFAULT_SETTINGS: MindMapStudioSettings = {
@@ -29,4 +52,5 @@ export const DEFAULT_SETTINGS: MindMapStudioSettings = {
   layoutDirection: "right",
   lineStyle: "bezier",
   fontSize: 14,
+  nodeMaxWidth: 320,
 };

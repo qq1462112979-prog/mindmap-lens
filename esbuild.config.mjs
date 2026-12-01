@@ -1,33 +1,22 @@
 import esbuild from "esbuild";
 import process from "process";
 import builtins from "builtin-modules";
-import fs from "fs";
-import path from "path";
+import { syncToVault } from "./scripts/sync-to-vault.mjs";
 
 const prod = process.argv[2] === "production";
-const defaultVaultPluginDir = "e:\\总布置笔记\\.obsidian\\plugins\\mindmap-studio";
-const targetPluginDir = process.env.OBSIDIAN_PLUGIN_DIR || defaultVaultPluginDir;
-
-function syncToVault() {
-  const vaultPluginsParent = path.dirname(targetPluginDir);
-  if (!fs.existsSync(vaultPluginsParent)) {
-    return;
-  }
-  fs.mkdirSync(targetPluginDir, { recursive: true });
-  for (const file of ["main.js", "manifest.json", "styles.css"]) {
-    if (fs.existsSync(file)) {
-      fs.copyFileSync(file, path.join(targetPluginDir, file));
-    }
-  }
-  console.log(`[mindmap-studio] Synced build artifacts to ${targetPluginDir}`);
-}
 
 const syncPlugin = {
   name: "sync-to-vault",
   setup(build) {
     build.onEnd((result) => {
       if (result.errors.length === 0) {
-        syncToVault();
+        try {
+          syncToVault();
+        } catch (err) {
+          console.warn(
+            `[mindmap-studio] 跳过同步：${err instanceof Error ? err.message : String(err)}`
+          );
+        }
       }
     });
   },
@@ -68,3 +57,4 @@ if (prod) {
 } else {
   await context.watch();
 }
+

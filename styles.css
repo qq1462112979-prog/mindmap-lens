@@ -208,7 +208,7 @@
   width: max-content;
   min-width: 72px;
   max-width: var(--mms-node-max-width, 320px);
-  padding: 7px 14px 7px 12px;
+  padding: 7px 12px;
   border-radius: 8px;
   border: 1px solid var(--background-modifier-border);
   background-color: var(--background-primary);
@@ -233,6 +233,12 @@
   font-weight: 600;
   font-size: 14px;
   border-left: 3px solid var(--interactive-accent);
+}
+
+.mms-node.depth-2 {
+  background-color: var(--background-primary-alt);
+  font-weight: 500;
+  border-left: 2.5px solid rgba(var(--interactive-accent-rgb, 100, 120, 240), 0.55);
 }
 
 .mms-node-title {
@@ -282,32 +288,33 @@
 
 .mms-toggle-pill {
   position: absolute;
-  right: -12px;
+  left: calc(100% + 4px);
   top: 50%;
   transform: translateY(-50%);
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
-  height: 20px;
+  min-width: 24px;
+  height: 22px;
   margin: 0;
-  padding: 0 6px;
-  border-radius: 10px;
+  padding: 0 7px;
+  border-radius: 11px;
   border: 1px solid var(--background-modifier-border);
   background-color: var(--background-secondary);
   color: var(--text-normal);
   font-size: 11px;
+  font-weight: 600;
   line-height: 1;
   text-align: center;
   cursor: pointer;
   z-index: 2;
-  box-shadow: none !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12) !important;
 }
 
 .mms-toggle-pill.is-left {
-  right: auto;
-  left: -12px;
+  left: auto;
+  right: calc(100% + 4px);
 }
 
 .mms-toggle-pill:hover {
@@ -636,7 +643,13 @@
   border-left-color: var(--mms-theme-accent);
 }
 
-.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-edge.depth-1 {
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-node.depth-2 {
+  border-left-color: var(--mms-theme-accent);
+  background-color: var(--mms-theme-accent-soft);
+}
+
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-edge.depth-1,
+.mms-canvas-stage[data-mms-theme]:not([data-mms-theme="obsidian"]) .mms-edge.depth-2 {
   stroke: var(--mms-theme-accent);
 }
 

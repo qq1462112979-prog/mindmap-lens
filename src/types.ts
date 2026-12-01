@@ -28,7 +28,7 @@ export type ViewMode = "mindmap" | "outline" | "thumbnail";
 export type MarkdownSplitMode = "mixed" | "headings-only" | "lists-only";
 export type LayoutDirection = "right" | "balanced";
 export type LineStyle = "bezier" | "orthogonal";
-export type NodeSpacing = "compact" | "normal" | "relaxed";
+export type NodeSpacing = "compact" | "normal" | "relaxed" | "custom";
 export type ColorTheme = "obsidian" | "ocean" | "forest" | "sunset";
 
 export interface TransformOptions {
@@ -58,6 +58,8 @@ export interface MindMapStudioSettings {
   fontSize: number;
   nodeMaxWidth: number;
   nodeSpacing: NodeSpacing;
+  customHGap: number;
+  customVGap: number;
   colorTheme: ColorTheme;
   notePreferences: Record<string, NoteViewPreferences>;
 }
@@ -70,6 +72,8 @@ export const DEFAULT_SETTINGS: MindMapStudioSettings = {
   fontSize: 14,
   nodeMaxWidth: 320,
   nodeSpacing: "normal",
+  customHGap: 64,
+  customVGap: 18,
   colorTheme: "obsidian",
   notePreferences: {},
 };

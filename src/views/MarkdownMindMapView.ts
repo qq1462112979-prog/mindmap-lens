@@ -512,6 +512,10 @@ export class MarkdownMindMapView extends ItemView {
       { value: "compact", label: "紧凑" },
       { value: "normal", label: "标准" },
       { value: "relaxed", label: "宽松" },
+      {
+        value: "custom",
+        label: `自定义(${this.plugin.settings.customHGap}×${this.plugin.settings.customVGap})`,
+      },
     ]) {
       const el = spaceSelect.createEl("option", {
         value: opt.value,
@@ -652,6 +656,8 @@ export class MarkdownMindMapView extends ItemView {
         fontSize: this.fontSize,
         nodeMaxWidth: this.plugin.settings.nodeMaxWidth,
         nodeSpacing: this.nodeSpacing,
+        customHGap: this.plugin.settings.customHGap,
+        customVGap: this.plugin.settings.customVGap,
         colorTheme: this.colorTheme,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;

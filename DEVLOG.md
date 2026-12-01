@@ -122,3 +122,20 @@
 
 ### 构建与同步结果
 - `npm run build`（含 `tsc -noEmit -skipLibCheck`）通过；`npm run sync` 已将 `main.js`（62464 bytes）、`manifest.json`（273 bytes）、`styles.css`（13404 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。
+
+---
+
+## 2026-12-02 · 体验细化：外置展开按钮、第 2 层专属样式、自定义间距与分隔符过滤
+
+### 本次完成内容
+1. **外置展开/折叠按钮（`styles.css`）**
+   - 将 `.mms-toggle-pill` 改为紧贴节点框外侧 `4px`（`left: calc(100% + 4px)` / `right: calc(100% + 4px)`），尺寸扩大至 `24px × 22px`，彻底避免按钮侵入节点内部遮挡文字，同时提升鼠标点击手感。
+2. **专属样式拓展至第 2 层（`styles.css`、`CanvasRenderer.ts`）**
+   - 为 `.mms-node.depth-2` 增加柔和底纹、`500` 字重与 `2.5px` 主题色左边框，适配 `obsidian`/`ocean`/`forest`/`sunset` 配色及 SVG/PNG 导出。
+3. **自定义横向/纵向像素间距（`types.ts`、`settings.ts`、`CanvasRenderer.ts`、`MarkdownMindMapView.ts`）**
+   - 设置页新增 `横向层距（44~160px）` 与 `纵向节点间距（8~64px）` 两个滑块，支持 `custom` 自定义像素模式并同步至控制面板。
+4. **Markdown 分隔符过滤（`src/parsers/markdown.ts`）**
+   - 过滤水平分割线（`---`、`***`、`___`）及 HTML 注释（`<!-- ... -->`），避免误识别为节点正文备注。
+
+### 构建、实测与同步
+- `npm run build` 零错误通过；分隔符过滤脚本实测通过；`npm run sync` 已将 `main.js`（64270 bytes）、`manifest.json`（273 bytes）、`styles.css`（13912 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。

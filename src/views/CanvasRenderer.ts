@@ -49,6 +49,8 @@ export interface CanvasRenderOptions {
   fontSize?: number;
   nodeMaxWidth?: number;
   nodeSpacing?: NodeSpacing;
+  customHGap?: number;
+  customVGap?: number;
   colorTheme?: ColorTheme;
   onSelectNode: (node: MindNode) => void;
   onToggleExpand: (nodeId: string) => void;
@@ -62,10 +64,13 @@ interface VisibleDomEntry {
   toggleBtn: HTMLButtonElement | null;
 }
 
-const SPACING_PRESETS: Record<NodeSpacing, { hGap: number; vGap: number }> = {
-  compact: { hGap: 42, vGap: 10 },
-  normal: { hGap: 60, vGap: 18 },
-  relaxed: { hGap: 82, vGap: 28 },
+const SPACING_PRESETS: Record<
+  Exclude<NodeSpacing, "custom">,
+  { hGap: number; vGap: number }
+> = {
+  compact: { hGap: 48, vGap: 10 },
+  normal: { hGap: 64, vGap: 18 },
+  relaxed: { hGap: 88, vGap: 28 },
 };
 
 /**
@@ -155,6 +160,8 @@ export class CanvasRenderer {
       fontSize = 14,
       nodeMaxWidth = 320,
       nodeSpacing = "normal",
+      customHGap = 64,
+      customVGap = 18,
       colorTheme = "obsidian",
       onSelectNode,
       onToggleExpand,
@@ -301,7 +308,9 @@ export class CanvasRenderer {
       expandedIds,
       sizeMap,
       layoutDirection,
-      nodeSpacing
+      nodeSpacing,
+      customHGap,
+      customVGap
     );
 
     // 4. 批量写入坐标并更新折叠按钮左右侧定位
@@ -596,8 +605,8 @@ export class CanvasRenderer {
           .join("");
 
         const leftAccent =
-          item.node.depth === 1
-            ? `<rect x="${item.x}" y="${item.y}" width="3" height="${item.h}" rx="1.5" fill="${escapeXml(cs?.borderLeftColor || stroke)}" />`
+          item.node.depth === 1 || item.node.depth === 2
+            ? `<rect x="${item.x}" y="${item.y}" width="${item.node.depth === 1 ? 3 : 2.5}" height="${item.h}" rx="1.5" fill="${escapeXml(cs?.borderLeftColor || stroke)}" />`
             : "";
 
         return `<g>
@@ -810,9 +819,17 @@ export class CanvasRenderer {
     expandedIds: Set<string>,
     sizeMap: Map<string, NodeSize>,
     layoutDirection: LayoutDirection,
-    nodeSpacing: NodeSpacing
+    nodeSpacing: NodeSpacing,
+    customHGap = 64,
+    customVGap = 18
   ): TreeLayoutResult {
-    const { hGap, vGap } = SPACING_PRESETS[nodeSpacing] ?? SPACING_PRESETS.normal;
+    const { hGap, vGap } =
+      nodeSpacing === "custom"
+        ? {
+            hGap: Math.max(44, Math.min(160, customHGap)),
+            vGap: Math.max(8, Math.min(64, customVGap)),
+          }
+        : (SPACING_PRESETS[nodeSpacing] ?? SPACING_PRESETS.normal);
     const pad = 40;
 
     interface MeasuredNode {

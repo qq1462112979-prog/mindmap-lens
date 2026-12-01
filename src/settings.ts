@@ -108,16 +108,59 @@ export class MindMapStudioSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("节点间距")
-      .setDesc("调整导图节点间的横向与纵向间距")
+      .setName("节点间距模式")
+      .setDesc("选择预设间距，或使用下方自定义滑块微调像素距离")
       .addDropdown((dd) =>
         dd
           .addOption("compact", "紧凑")
           .addOption("normal", "标准（推荐）")
           .addOption("relaxed", "宽松")
+          .addOption("custom", "自定义像素")
           .setValue(this.plugin.settings.nodeSpacing)
           .onChange(async (value) => {
-            this.plugin.settings.nodeSpacing = value as NodeSpacing;
+            const spacing = value as NodeSpacing;
+            this.plugin.settings.nodeSpacing = spacing;
+            if (spacing === "compact") {
+              this.plugin.settings.customHGap = 48;
+              this.plugin.settings.customVGap = 10;
+            } else if (spacing === "normal") {
+              this.plugin.settings.customHGap = 64;
+              this.plugin.settings.customVGap = 18;
+            } else if (spacing === "relaxed") {
+              this.plugin.settings.customHGap = 88;
+              this.plugin.settings.customVGap = 28;
+            }
+            await this.plugin.saveSettings();
+            this.display();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("横向层距（px）")
+      .setDesc("父子节点之间的水平间距（预留外置展开按钮空间）")
+      .addSlider((slider) =>
+        slider
+          .setLimits(44, 160, 4)
+          .setValue(this.plugin.settings.customHGap)
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            this.plugin.settings.customHGap = value;
+            this.plugin.settings.nodeSpacing = "custom";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("纵向节点间距（px）")
+      .setDesc("同级兄弟节点之间的垂直间距")
+      .addSlider((slider) =>
+        slider
+          .setLimits(8, 64, 2)
+          .setValue(this.plugin.settings.customVGap)
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            this.plugin.settings.customVGap = value;
+            this.plugin.settings.nodeSpacing = "custom";
             await this.plugin.saveSettings();
           })
       );

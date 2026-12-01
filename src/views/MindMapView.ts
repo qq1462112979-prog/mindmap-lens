@@ -510,6 +510,8 @@ export class XMindFileView extends FileView {
         fontSize: this.plugin.settings.fontSize,
         nodeMaxWidth: this.plugin.settings.nodeMaxWidth,
         nodeSpacing: this.plugin.settings.nodeSpacing,
+        customHGap: this.plugin.settings.customHGap,
+        customVGap: this.plugin.settings.customVGap,
         colorTheme: this.plugin.settings.colorTheme,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;

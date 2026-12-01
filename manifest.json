@@ -1,0 +1,9 @@
+{
+  "id": "mindmap-studio",
+  "name": "MindMap Studio",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Lightweight, 100% local offline XMind viewer and real-time Markdown mind map preview.",
+  "author": "qq1462112979-prog",
+  "isDesktopOnly": false
+}

@@ -139,3 +139,16 @@
 
 ### 构建、实测与同步
 - `npm run build` 零错误通过；分隔符过滤脚本实测通过；`npm run sync` 已将 `main.js`（64270 bytes）、`manifest.json`（273 bytes）、`styles.css`（13912 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。
+
+---
+
+## 2026-12-02 · 精简导图卡片备注标记与过滤 Markdown 图片嵌入行
+
+### 本次完成内容
+1. **卡片备注标记默认精简（`types.ts`、`settings.ts`、`CanvasRenderer.ts`）**
+   - 新增设置项 `showNoteBadge`（默认 `false`）：导图节点卡片默认不再显示 `备注` 灰标签，点击带备注/正文的节点仍可在右下角详情浮窗查看完整内容；若在设置中开启，悬停标记支持预览前 120 字摘要。
+2. **过滤 Markdown 独立图片嵌入行（`src/parsers/markdown.ts`）**
+   - 解析器跳过单独的 `![[...]]` 与 `![alt](...)` 图片行，避免被当作纯文本备注。
+
+### 构建、实测与同步
+- `npm run build` 零错误通过；图片嵌入行过滤实测通过；`npm run sync` 已将 `main.js`（65022 bytes）、`manifest.json`（273 bytes）、`styles.css`（13912 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。

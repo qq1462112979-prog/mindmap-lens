@@ -180,6 +180,18 @@ export class MindMapStudioSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    new Setting(containerEl)
+      .setName("在节点卡片显示备注标记")
+      .setDesc("关闭后导图卡片更简洁（点击带备注的节点仍可在右下角浮窗查看详情）")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.showNoteBadge)
+          .onChange(async (value) => {
+            this.plugin.settings.showNoteBadge = value;
+            await this.plugin.saveSettings();
+          })
+      );
   }
 }
 

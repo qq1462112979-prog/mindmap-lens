@@ -61,6 +61,7 @@ export interface MindMapStudioSettings {
   customHGap: number;
   customVGap: number;
   colorTheme: ColorTheme;
+  showNoteBadge: boolean;
   notePreferences: Record<string, NoteViewPreferences>;
 }
 
@@ -75,5 +76,6 @@ export const DEFAULT_SETTINGS: MindMapStudioSettings = {
   customHGap: 64,
   customVGap: 18,
   colorTheme: "obsidian",
+  showNoteBadge: false,
   notePreferences: {},
 };

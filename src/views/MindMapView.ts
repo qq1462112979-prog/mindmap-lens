@@ -513,6 +513,7 @@ export class XMindFileView extends FileView {
         customHGap: this.plugin.settings.customHGap,
         customVGap: this.plugin.settings.customVGap,
         colorTheme: this.plugin.settings.colorTheme,
+        showNoteBadge: this.plugin.settings.showNoteBadge,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
         },

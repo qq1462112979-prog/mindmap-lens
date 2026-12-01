@@ -52,6 +52,7 @@ export interface CanvasRenderOptions {
   customHGap?: number;
   customVGap?: number;
   colorTheme?: ColorTheme;
+  showNoteBadge?: boolean;
   onSelectNode: (node: MindNode) => void;
   onToggleExpand: (nodeId: string) => void;
   onFocusSubtree?: (node: MindNode) => void;
@@ -163,6 +164,7 @@ export class CanvasRenderer {
       customHGap = 64,
       customVGap = 18,
       colorTheme = "obsidian",
+      showNoteBadge = false,
       onSelectNode,
       onToggleExpand,
       onFocusSubtree,
@@ -225,9 +227,20 @@ export class CanvasRenderer {
       }
       titleRow.createSpan({ text: node.title });
 
-      if (node.notes || node.href || labels.length > 0) {
+      const showNoteTag = Boolean(showNoteBadge && node.notes);
+      if (showNoteTag || node.href || labels.length > 0) {
         const metaEl = el.createDiv({ cls: "mms-node-meta" });
-        if (node.notes) metaEl.createSpan({ cls: "mms-meta-tag", text: "备注" });
+        if (showNoteTag && node.notes) {
+          const preview =
+            node.notes.length > 120
+              ? `${node.notes.slice(0, 120)}...`
+              : node.notes;
+          metaEl.createSpan({
+            cls: "mms-meta-tag",
+            text: "备注",
+            attr: { title: preview },
+          });
+        }
         if (node.href) {
           const linkBtn = metaEl.createEl("button", {
             cls: "mms-meta-tag mms-meta-link-btn",

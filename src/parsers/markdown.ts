@@ -21,6 +21,7 @@ const TASK_RE = /^\[( |x|X)\]\s+(.*)$/;
 const DECORATIVE_HEADING_RE = /^#{1,6}\s+(.+)$/;
 const HR_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 const HTML_COMMENT_RE = /^<!--[\s\S]*-->$/;
+const IMAGE_EMBED_RE = /^(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]+\))$/;
 const TAG_RE = /(?:^|\s)#([^\s#.,;:!?()[\]{}"'`]+)/g;
 const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/;
 const MDLINK_RE = /\[([^\]]+)\]\(([^)]+)\)/;
@@ -164,7 +165,12 @@ export function parseMarkdownToSheet(
       continue;
     }
 
-    if (!trimmed || HR_RE.test(trimmed) || HTML_COMMENT_RE.test(trimmed)) {
+    if (
+      !trimmed ||
+      HR_RE.test(trimmed) ||
+      HTML_COMMENT_RE.test(trimmed) ||
+      IMAGE_EMBED_RE.test(trimmed)
+    ) {
       continue;
     }
 

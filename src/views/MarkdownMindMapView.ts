@@ -659,6 +659,7 @@ export class MarkdownMindMapView extends ItemView {
         customHGap: this.plugin.settings.customHGap,
         customVGap: this.plugin.settings.customVGap,
         colorTheme: this.colorTheme,
+        showNoteBadge: this.plugin.settings.showNoteBadge,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
           void this.jumpToSourceLine(node);

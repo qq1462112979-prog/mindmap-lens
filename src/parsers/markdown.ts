@@ -1,4 +1,4 @@
-import { MarkdownSplitMode, MindNode, MindSheet } from "../types";
+import { MarkdownSplitMode, MindLink, MindNode, MindSheet } from "../types";
 
 export interface ParseMarkdownOptions {
   title: string;
@@ -23,9 +23,9 @@ const HR_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 const HTML_COMMENT_RE = /^<!--[\s\S]*-->$/;
 const IMAGE_EMBED_RE = /^(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]+\))$/;
 const TAG_RE = /(?:^|\s)#([^\s#.,;:!?()[\]{}"'`]+)/g;
-const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/;
-const MDLINK_RE = /\[([^\]]+)\]\(([^)]+)\)/;
-const BARE_URL_RE = /(https?:\/\/[^\s)]+)/;
+const WIKILINK_G_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+const MDLINK_G_RE = /\[([^\]]+)\]\(([^)]+)\)/g;
+const BARE_URL_G_RE = /(https?:\/\/[^\s)]+)/g;
 
 function computeIndentWidth(rawIndent: string): number {
   let width = 0;
@@ -39,32 +39,44 @@ function extractInlineMeta(rawText: string): {
   title: string;
   labels: string[];
   href?: string;
+  links?: MindLink[];
 } {
   let text = rawText.trim();
   const labels: string[] = [];
-  let href: string | undefined;
+  const links: MindLink[] = [];
 
-  // 1. 优先提取 Markdown 链接、Wiki 双链或裸 URL，避免 URL 内部的 #anchor 被误识别为标签
-  const mdMatch = text.match(MDLINK_RE);
-  if (mdMatch) {
-    href = mdMatch[2].trim();
-    text = text.replace(MDLINK_RE, mdMatch[1]);
-  } else {
-    const wikiMatch = text.match(WIKILINK_RE);
-    if (wikiMatch) {
-      const target = wikiMatch[1].trim();
-      href = `[[${target}]]`;
-      text = text.replace(WIKILINK_RE, wikiMatch[2] || target);
-    } else {
-      const urlMatch = text.match(BARE_URL_RE);
-      if (urlMatch) {
-        href = urlMatch[1];
+  // 1. 先提取所有 Markdown 链接、Wiki 双链，再提取裸 URL，避免 URL 内 #anchor 被误识别为标签
+  text = text.replace(MDLINK_G_RE, (_full, label: string, url: string) => {
+    const cleanUrl = url.trim();
+    const cleanLabel = label.trim() || cleanUrl;
+    links.push({ label: cleanLabel, href: cleanUrl });
+    return cleanLabel;
+  });
+
+  text = text.replace(WIKILINK_G_RE, (_full, target: string, alias?: string) => {
+    const cleanTarget = target.trim();
+    const cleanLabel = (alias || cleanTarget).trim();
+    links.push({ label: cleanLabel, href: `[[${cleanTarget}]]` });
+    return cleanLabel;
+  });
+
+  const bareMatches = text.match(BARE_URL_G_RE);
+  if (bareMatches) {
+    for (const url of bareMatches) {
+      if (!links.some((l) => l.href === url)) {
+        links.push({ label: url, href: url });
       }
     }
   }
 
-  // 2. 从剩余可读文本中提取 #tag 标签
-  text = text.replace(TAG_RE, (full, tag: string) => {
+  // 2. 从剩余可读文本中提取 #tag 标签（保留裸 URL 自身外，先临时遮蔽裸 URL 再提取标签）
+  const maskedUrls: string[] = [];
+  let textForTags = text.replace(BARE_URL_G_RE, (u) => {
+    const idx = maskedUrls.push(u) - 1;
+    return `__MMS_URL_${idx}__`;
+  });
+
+  textForTags = textForTags.replace(TAG_RE, (full, tag: string) => {
     if (!/^\d+$/.test(tag)) {
       labels.push(`#${tag}`);
       return "";
@@ -72,10 +84,15 @@ function extractInlineMeta(rawText: string): {
     return full;
   });
 
+  text = textForTags.replace(/__MMS_URL_(\d+)__/g, (_, idx: string) => {
+    return maskedUrls[Number(idx)] ?? "";
+  });
+
   return {
     title: text.replace(/\s{2,}/g, " ").trim() || rawText.trim(),
     labels,
-    href,
+    href: links[0]?.href,
+    links: links.length > 0 ? links : undefined,
   };
 }
 
@@ -193,6 +210,7 @@ export function parseMarkdownToSheet(
         title: meta.title,
         labels: meta.labels.length > 0 ? meta.labels : undefined,
         href: meta.href,
+        links: meta.links,
         sourceLine: i,
         children: [],
       };
@@ -243,6 +261,7 @@ export function parseMarkdownToSheet(
         title: meta.title,
         labels: meta.labels.length > 0 ? meta.labels : undefined,
         href: meta.href,
+        links: meta.links,
         sourceLine: i,
         checked,
         children: [],

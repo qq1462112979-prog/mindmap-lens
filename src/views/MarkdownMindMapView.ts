@@ -18,6 +18,7 @@ import {
   NodeSpacing,
 } from "../types";
 import { CanvasRenderer } from "./CanvasRenderer";
+import { renderControlsBar } from "./ControlsBar";
 import { highlightEditorLine } from "./editorHighlight";
 import { openMindNodeLink } from "./linkOpener";
 import { OutlineRenderer } from "./OutlineRenderer";
@@ -26,7 +27,7 @@ export const VIEW_TYPE_MARKDOWN_MINDMAP = "mindmap-studio-markdown";
 
 /**
  * Markdown 笔记实时导图联动视图：
- * 支持自动跟随当前活动 .md 笔记、编辑防抖刷新、单笔记偏好持久化、自定义分层/筛选/样式管线、导出 SVG/PNG 与点击跳回源码行。
+ * 支持自动跟随当前活动 .md 笔记、编辑防抖刷新、单笔记偏好持久化、自定义分层/筛选/样式管线、导出 SVG/PNG 与双向定位。
  */
 export class MarkdownMindMapView extends ItemView {
   private readonly plugin: MindMapStudioPlugin;
@@ -153,6 +154,37 @@ export class MarkdownMindMapView extends ItemView {
     const content = await this.app.vault.cachedRead(file);
     this.rebuildTree(content, isNewFile);
     this.updateHeaderLabel();
+  }
+
+  /**
+   * 反向定位：根据 Markdown 编辑器光标所在行号，在导图中自动展开并居中高亮对应节点
+   */
+  locateBySourceLine(targetLine: number): void {
+    const root = this.displaySheet?.rootTopic;
+    if (!root) {
+      new Notice("当前导图无可定位节点");
+      return;
+    }
+
+    let bestNode: MindNode | null = null;
+    let bestLine = -1;
+
+    for (const node of this.nodeMap.values()) {
+      if (typeof node.sourceLine !== "number") continue;
+      if (node.sourceLine === targetLine) {
+        bestNode = node;
+        bestLine = node.sourceLine;
+        break;
+      }
+      if (node.sourceLine < targetLine && node.sourceLine >= bestLine) {
+        bestLine = node.sourceLine;
+        bestNode = node;
+      }
+    }
+
+    const target = bestNode ?? root;
+    this.focusNode(target.id);
+    new Notice(`已定位导图节点：${target.title}`);
   }
 
   private loadNotePreferences(filePath: string): void {
@@ -367,6 +399,27 @@ export class MarkdownMindMapView extends ItemView {
     });
     expandBtn.addEventListener("click", () => this.expandOneMoreLevel());
 
+    const levelSelect = rightGroup.createEl("select", {
+      cls: "mms-select",
+      title: "展开到指定层级",
+    });
+    for (const opt of [
+      { value: "", label: "层级..." },
+      { value: "1", label: "展开1层" },
+      { value: "2", label: "展开2层" },
+      { value: "3", label: "展开3层" },
+      { value: "all", label: "全部展开" },
+    ]) {
+      levelSelect.createEl("option", { value: opt.value, text: opt.label });
+    }
+    levelSelect.addEventListener("change", () => {
+      if (!levelSelect.value) return;
+      this.expandToLevel(
+        levelSelect.value === "all" ? Infinity : Number(levelSelect.value)
+      );
+      levelSelect.value = "";
+    });
+
     const collapseBtn = rightGroup.createEl("button", {
       cls: "mms-btn",
       text: "收起",
@@ -376,6 +429,7 @@ export class MarkdownMindMapView extends ItemView {
     const fitBtn = rightGroup.createEl("button", {
       cls: "mms-btn",
       text: "适应屏幕",
+      title: "重置缩放并居中导图 (Ctrl+0)",
     });
     fitBtn.addEventListener("click", () => {
       if (this.viewMode === "mindmap") {
@@ -424,7 +478,7 @@ export class MarkdownMindMapView extends ItemView {
     // 可折叠控制面板
     this.controlsEl = this.contentEl.createDiv({ cls: "mms-controls-bar" });
     this.controlsEl.style.display = this.showControls ? "flex" : "none";
-    this.buildControlsPanel(this.controlsEl);
+    this.refreshControlsPanel();
 
     // 局部聚焦提示条
     this.focusBannerEl = this.contentEl.createDiv({ cls: "mms-focus-banner" });
@@ -436,185 +490,71 @@ export class MarkdownMindMapView extends ItemView {
 
   private refreshControlsPanel(): void {
     if (!this.controlsEl) return;
-    this.controlsEl.empty();
-    this.buildControlsPanel(this.controlsEl);
-  }
-
-  private buildControlsPanel(panel: HTMLElement): void {
-    // 分层模式
-    const splitWrap = panel.createDiv({ cls: "mms-control-item" });
-    splitWrap.createSpan({ cls: "mms-control-label", text: "分层:" });
-    const splitSelect = splitWrap.createEl("select", { cls: "mms-select" });
-    for (const opt of [
-      { value: "mixed", label: "标题+列表混合" },
-      { value: "headings-only", label: "仅按标题" },
-      { value: "lists-only", label: "仅按列表缩进" },
-    ]) {
-      const el = splitSelect.createEl("option", {
-        value: opt.value,
-        text: opt.label,
-      });
-      if (opt.value === this.splitMode) el.selected = true;
-    }
-    splitSelect.addEventListener("change", () => {
-      this.splitMode = splitSelect.value as MarkdownSplitMode;
-      this.persistNotePreferences();
-      if (this.activeFile) {
-        void this.bindFile(this.activeFile, false);
-      }
-    });
-
-    // 布局方向
-    const dirWrap = panel.createDiv({ cls: "mms-control-item" });
-    dirWrap.createSpan({ cls: "mms-control-label", text: "布局:" });
-    const dirSelect = dirWrap.createEl("select", { cls: "mms-select" });
-    for (const opt of [
-      { value: "right", label: "右侧树形" },
-      { value: "balanced", label: "左右平衡" },
-    ]) {
-      const el = dirSelect.createEl("option", {
-        value: opt.value,
-        text: opt.label,
-      });
-      if (opt.value === this.layoutDirection) el.selected = true;
-    }
-    dirSelect.addEventListener("change", () => {
-      this.layoutDirection = dirSelect.value as LayoutDirection;
-      this.persistNotePreferences();
-      this.renderBody();
-    });
-
-    // 连线风格
-    const lineWrap = panel.createDiv({ cls: "mms-control-item" });
-    lineWrap.createSpan({ cls: "mms-control-label", text: "连线:" });
-    const lineSelect = lineWrap.createEl("select", { cls: "mms-select" });
-    for (const opt of [
-      { value: "bezier", label: "贝塞尔曲线" },
-      { value: "orthogonal", label: "直角折线" },
-    ]) {
-      const el = lineSelect.createEl("option", {
-        value: opt.value,
-        text: opt.label,
-      });
-      if (opt.value === this.lineStyle) el.selected = true;
-    }
-    lineSelect.addEventListener("change", () => {
-      this.lineStyle = lineSelect.value as LineStyle;
-      this.persistNotePreferences();
-      this.renderBody();
-    });
-
-    // 节点间距
-    const spaceWrap = panel.createDiv({ cls: "mms-control-item" });
-    spaceWrap.createSpan({ cls: "mms-control-label", text: "间距:" });
-    const spaceSelect = spaceWrap.createEl("select", { cls: "mms-select" });
-    for (const opt of [
-      { value: "compact", label: "紧凑" },
-      { value: "normal", label: "标准" },
-      { value: "relaxed", label: "宽松" },
+    renderControlsBar(
+      this.controlsEl,
       {
-        value: "custom",
-        label: `自定义(${this.plugin.settings.customHGap}×${this.plugin.settings.customVGap})`,
+        showMarkdownOptions: true,
+        splitMode: this.splitMode,
+        layoutDirection: this.layoutDirection,
+        lineStyle: this.lineStyle,
+        nodeSpacing: this.nodeSpacing,
+        customHGap: this.plugin.settings.customHGap,
+        customVGap: this.plugin.settings.customVGap,
+        colorTheme: this.colorTheme,
+        maxDepth: this.maxDepth,
+        filterQuery: this.filterQuery,
+        onlyUncheckedTodo: this.onlyUncheckedTodo,
+        hideNotes: this.hideNotes,
       },
-    ]) {
-      const el = spaceSelect.createEl("option", {
-        value: opt.value,
-        text: opt.label,
-      });
-      if (opt.value === this.nodeSpacing) el.selected = true;
-    }
-    spaceSelect.addEventListener("change", () => {
-      this.nodeSpacing = spaceSelect.value as NodeSpacing;
-      this.persistNotePreferences();
-      this.renderBody();
-    });
-
-    // 配色方案
-    const themeWrap = panel.createDiv({ cls: "mms-control-item" });
-    themeWrap.createSpan({ cls: "mms-control-label", text: "配色:" });
-    const themeSelect = themeWrap.createEl("select", { cls: "mms-select" });
-    for (const opt of [
-      { value: "obsidian", label: "跟随主题" },
-      { value: "ocean", label: "深海蓝青" },
-      { value: "forest", label: "松林绿意" },
-      { value: "sunset", label: "暖阳琥珀" },
-    ]) {
-      const el = themeSelect.createEl("option", {
-        value: opt.value,
-        text: opt.label,
-      });
-      if (opt.value === this.colorTheme) el.selected = true;
-    }
-    themeSelect.addEventListener("change", () => {
-      this.colorTheme = themeSelect.value as ColorTheme;
-      this.persistNotePreferences();
-      this.renderBody();
-    });
-
-    // 最大显示深度
-    const depthWrap = panel.createDiv({ cls: "mms-control-item" });
-    depthWrap.createSpan({ cls: "mms-control-label", text: "深度:" });
-    const depthSelect = depthWrap.createEl("select", { cls: "mms-select" });
-    for (const opt of [
-      { value: "", label: "不限" },
-      { value: "1", label: "1层" },
-      { value: "2", label: "2层" },
-      { value: "3", label: "3层" },
-      { value: "4", label: "4层" },
-    ]) {
-      const el = depthSelect.createEl("option", {
-        value: opt.value,
-        text: opt.label,
-      });
-      if ((this.maxDepth === null ? "" : String(this.maxDepth)) === opt.value) {
-        el.selected = true;
+      {
+        onSplitModeChange: (mode) => {
+          this.splitMode = mode;
+          this.persistNotePreferences();
+          if (this.activeFile) {
+            void this.bindFile(this.activeFile, false);
+          }
+        },
+        onLayoutDirectionChange: (dir) => {
+          this.layoutDirection = dir;
+          this.persistNotePreferences();
+          this.renderBody();
+        },
+        onLineStyleChange: (style) => {
+          this.lineStyle = style;
+          this.persistNotePreferences();
+          this.renderBody();
+        },
+        onNodeSpacingChange: (spacing) => {
+          this.nodeSpacing = spacing;
+          this.persistNotePreferences();
+          this.renderBody();
+        },
+        onColorThemeChange: (theme) => {
+          this.colorTheme = theme;
+          this.persistNotePreferences();
+          this.renderBody();
+        },
+        onMaxDepthChange: (depth) => {
+          this.maxDepth = depth;
+          this.persistNotePreferences();
+          this.applyTransformAndRender(false);
+        },
+        onFilterQueryChange: (q) => {
+          this.filterQuery = q;
+          this.applyTransformAndRender(false);
+        },
+        onOnlyUncheckedTodoChange: (checked) => {
+          this.onlyUncheckedTodo = checked;
+          this.persistNotePreferences();
+          this.applyTransformAndRender(false);
+        },
+        onHideNotesChange: (hide) => {
+          this.hideNotes = hide;
+          this.persistNotePreferences();
+          this.applyTransformAndRender(false);
+        },
       }
-    }
-    depthSelect.addEventListener("change", () => {
-      this.maxDepth = depthSelect.value ? Number(depthSelect.value) : null;
-      this.persistNotePreferences();
-      this.applyTransformAndRender(false);
-    });
-
-    // 关键词/标签过滤
-    const filterWrap = panel.createDiv({ cls: "mms-control-item" });
-    filterWrap.createSpan({ cls: "mms-control-label", text: "筛选:" });
-    const filterInput = filterWrap.createEl("input", {
-      cls: "mms-search-input mms-filter-input",
-      type: "text",
-      placeholder: "关键词或 #标签...",
-    });
-    filterInput.value = this.filterQuery;
-    let filterTimer: ReturnType<typeof setTimeout> | null = null;
-    filterInput.addEventListener("input", () => {
-      if (filterTimer) clearTimeout(filterTimer);
-      filterTimer = setTimeout(() => {
-        this.filterQuery = filterInput.value;
-        this.applyTransformAndRender(false);
-      }, 150);
-    });
-
-    // 仅看未完成待办
-    const todoLabel = panel.createEl("label", { cls: "mms-control-check" });
-    const todoCheck = todoLabel.createEl("input", { type: "checkbox" });
-    todoCheck.checked = this.onlyUncheckedTodo;
-    todoLabel.createSpan({ text: "仅未完成待办" });
-    todoCheck.addEventListener("change", () => {
-      this.onlyUncheckedTodo = todoCheck.checked;
-      this.persistNotePreferences();
-      this.applyTransformAndRender(false);
-    });
-
-    // 隐藏正文备注
-    const noteLabel = panel.createEl("label", { cls: "mms-control-check" });
-    const noteCheck = noteLabel.createEl("input", { type: "checkbox" });
-    noteCheck.checked = this.hideNotes;
-    noteLabel.createSpan({ text: "隐藏正文备注" });
-    noteCheck.addEventListener("change", () => {
-      this.hideNotes = noteCheck.checked;
-      this.persistNotePreferences();
-      this.applyTransformAndRender(false);
-    });
+    );
   }
 
   private renderEmptyState(msg: string): void {
@@ -743,6 +683,20 @@ export class MarkdownMindMapView extends ItemView {
     this.renderBody();
   }
 
+  private expandToLevel(maxLevel: number): void {
+    const root = this.displaySheet?.rootTopic;
+    if (!root) return;
+    this.expandedIds.clear();
+    const walk = (node: MindNode): void => {
+      if (node.depth < maxLevel && node.children.length > 0) {
+        this.expandedIds.add(node.id);
+        for (const c of node.children) walk(c);
+      }
+    };
+    walk(root);
+    this.renderBody();
+  }
+
   private collapseToRoot(): void {
     const root = this.displaySheet?.rootTopic;
     if (!root) return;
@@ -757,15 +711,20 @@ export class MarkdownMindMapView extends ItemView {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (!this.contentEl.isShown() || !this.searchInputEl) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-      const isActiveView =
-        this.contentEl.contains(document.activeElement) ||
-        this.app.workspace.getActiveViewOfType(MarkdownMindMapView) === this;
-      if (isActiveView) {
+    if (!this.contentEl.isShown()) return;
+    const isActiveView =
+      this.contentEl.contains(document.activeElement) ||
+      this.app.workspace.getActiveViewOfType(MarkdownMindMapView) === this;
+    if (!isActiveView) return;
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && this.searchInputEl) {
+      e.preventDefault();
+      this.searchInputEl.focus();
+      this.searchInputEl.select();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === "0") {
+      if (this.viewMode === "mindmap") {
         e.preventDefault();
-        this.searchInputEl.focus();
-        this.searchInputEl.select();
+        this.canvasRenderer.fitToScreen();
       }
     }
   }
@@ -780,7 +739,8 @@ export class MarkdownMindMapView extends ItemView {
       for (const node of this.nodeMap.values()) {
         if (
           node.title.toLowerCase().includes(q) ||
-          (node.notes && node.notes.toLowerCase().includes(q))
+          (node.notes && node.notes.toLowerCase().includes(q)) ||
+          (node.labels && node.labels.some((lb) => lb.toLowerCase().includes(q)))
         ) {
           this.searchMatches.push(node.id);
         }

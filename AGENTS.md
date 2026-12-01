@@ -18,22 +18,26 @@
 
 ```text
 src/
-├── main.ts                     # 插件入口：注册视图、命令、Ribbon、编辑器高亮扩展与设置页
+├── main.ts                     # 插件入口：注册视图、命令、Ribbon、编辑器扩展、右键菜单与设置页
 ├── types.ts                    # 全局类型契约（MindNode、MindSheet、TransformOptions、Settings）
 ├── settings.ts                 # 插件设置页（PluginSettingTab）
 ├── parsers/                    # 格式解析层：只负责把外部文件/文本转为标准 MindSheet，不碰 DOM
 │   ├── zip.ts                  # 纯 JS ZIP 解析（Node zlib 优先，Web DecompressionStream 降级）
 │   ├── xmind.ts                # XMind content.json / content.xml 解析
-│   └── markdown.ts             # Markdown 分层解析（含 sourceLine 映射与混合写法兼容）
+│   ├── opml.ts                 # OPML (.opml) 与 FreeMind (.mm) XML 解析
+│   └── markdown.ts             # Markdown 分层解析（含 sourceLine 映射、多链接与混合写法兼容）
 ├── pipeline/                   # 数据处理层：纯函数，不修改原树
 │   └── transform.ts            # 关键词/标签筛选、待办过滤、最大深度截断、局部聚焦
 └── views/                      # 视图与渲染层：只消费 MindSheet / MindNode，严禁写解析逻辑
-    ├── CanvasRenderer.ts       # 懒加载画布、SVG 连线、拖拽缩放、详情浮窗
+    ├── CanvasRenderer.ts       # 懒加载画布、SVG 连线、键盘导航、SVG/PNG 导出与详情浮窗
     ├── OutlineRenderer.ts      # 树形大纲视图
-    ├── MindMapView.ts          # .xmind FileView 容器
-    ├── MarkdownMindMapView.ts  # .md 实时联动预览容器
+    ├── ControlsBar.ts          # 共享的筛选与样式控制面板
+    ├── MindMapView.ts          # .xmind / .opml / .mm FileView 容器
+    ├── MarkdownMindMapView.ts  # .md 实时联动预览与双向定位容器
     ├── editorHighlight.ts      # CodeMirror 6 跳转行闪烁高亮扩展
     └── linkOpener.ts           # 节点内链接统一打开（xmind:# / [[双链]] / http / 本地附件）
+tests/
+└── run-tests.mjs               # Node 原生零依赖解析与管线测试集（npm test）
 ```
 
 ---

@@ -1008,7 +1008,13 @@ export class CanvasRenderer {
   ): void {
     viewport.querySelectorAll(".mms-inspector").forEach((el) => el.remove());
     const labels = node.labels ?? [];
-    const hasMeta = Boolean(node.notes || node.href || labels.length > 0);
+    const links =
+      node.links && node.links.length > 0
+        ? node.links
+        : node.href
+          ? [{ label: node.href, href: node.href }]
+          : [];
+    const hasMeta = Boolean(node.notes || links.length > 0 || labels.length > 0);
     if (!hasMeta && !onFocusSubtree) return;
 
     const panel = viewport.createDiv({ cls: "mms-inspector" });
@@ -1041,20 +1047,26 @@ export class CanvasRenderer {
         labelRow.createSpan({ cls: "mms-meta-tag", text: lb })
       );
     }
-    if (node.href) {
-      const linkWrap = panel.createDiv({ cls: "mms-inspector-link" });
-      const anchor = linkWrap.createEl("a", {
-        text: node.href,
-        href: node.href,
-        attr: { target: "_blank", rel: "noopener" },
-      });
-      anchor.addEventListener("click", (e) => {
-        if (onOpenLink && node.href) {
-          e.preventDefault();
-          e.stopPropagation();
-          onOpenLink(node.href, node);
-        }
-      });
+    if (links.length > 0) {
+      for (const link of links) {
+        const linkWrap = panel.createDiv({ cls: "mms-inspector-link" });
+        const displayLabel =
+          link.label && link.label !== link.href
+            ? `${link.label} (${link.href})`
+            : link.href;
+        const anchor = linkWrap.createEl("a", {
+          text: displayLabel,
+          href: link.href,
+          attr: { target: "_blank", rel: "noopener" },
+        });
+        anchor.addEventListener("click", (e) => {
+          if (onOpenLink) {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenLink(link.href, node);
+          }
+        });
+      }
     }
     if (node.notes) {
       panel.createDiv({ cls: "mms-inspector-notes", text: node.notes });

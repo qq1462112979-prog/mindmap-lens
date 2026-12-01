@@ -192,6 +192,18 @@ export class MindMapStudioSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    new Setting(containerEl)
+      .setName("支持打开 .opml / .mm 导图文件")
+      .setDesc("关联 OPML 与 FreeMind (.mm) 文件预览（修改后需重载插件生效）")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.enableOpmlExtensions)
+          .onChange(async (value) => {
+            this.plugin.settings.enableOpmlExtensions = value;
+            await this.plugin.saveSettings();
+          })
+      );
   }
 }
 

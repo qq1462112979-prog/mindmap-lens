@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf } from "obsidian";
+import { Editor, MarkdownView, Plugin, WorkspaceLeaf } from "obsidian";
 import { MindMapStudioSettingTab } from "./settings";
 import {
   DEFAULT_SETTINGS,
@@ -24,7 +24,10 @@ export default class MindMapStudioPlugin extends Plugin {
       VIEW_TYPE_XMIND,
       (leaf) => new XMindFileView(leaf, this)
     );
-    this.registerExtensions(["xmind"], VIEW_TYPE_XMIND);
+    const extensions = this.settings.enableOpmlExtensions
+      ? ["xmind", "opml", "mm"]
+      : ["xmind"];
+    this.registerExtensions(extensions, VIEW_TYPE_XMIND);
 
     this.registerView(
       VIEW_TYPE_MARKDOWN_MINDMAP,
@@ -43,6 +46,28 @@ export default class MindMapStudioPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "locate-cursor-in-mindmap",
+      name: "在导图中定位当前光标所在行",
+      editorCallback: (editor: Editor, view: MarkdownView) => {
+        void this.locateCursorInMindMap(editor, view);
+      },
+    });
+
+    this.registerEvent(
+      this.app.workspace.on("editor-menu", (menu, editor, info) => {
+        if (!(info instanceof MarkdownView)) return;
+        menu.addItem((item) => {
+          item
+            .setTitle("在导图中定位此行")
+            .setIcon("git-fork")
+            .onClick(() => {
+              void this.locateCursorInMindMap(editor, info);
+            });
+        });
+      })
+    );
+
     this.addSettingTab(new MindMapStudioSettingTab(this.app, this));
 
     console.log("MindMap Studio loaded");
@@ -52,7 +77,7 @@ export default class MindMapStudioPlugin extends Plugin {
     console.log("MindMap Studio unloaded");
   }
 
-  async activateMarkdownMindMapView(): Promise<void> {
+  async activateMarkdownMindMapView(): Promise<MarkdownMindMapView | null> {
     const { workspace } = this.app;
     let leaf: WorkspaceLeaf | null =
       workspace.getLeavesOfType(VIEW_TYPE_MARKDOWN_MINDMAP)[0] ?? null;
@@ -76,8 +101,40 @@ export default class MindMapStudioPlugin extends Plugin {
         leaf.view instanceof MarkdownMindMapView
       ) {
         await leaf.view.bindFile(activeFile);
+        return leaf.view;
+      }
+      if (leaf.view instanceof MarkdownMindMapView) {
+        return leaf.view;
       }
     }
+    return null;
+  }
+
+  async locateCursorInMindMap(
+    editor: Editor,
+    mdView: MarkdownView
+  ): Promise<void> {
+    const line = editor.getCursor().line;
+    const { workspace } = this.app;
+    let leaf: WorkspaceLeaf | null =
+      workspace.getLeavesOfType(VIEW_TYPE_MARKDOWN_MINDMAP)[0] ?? null;
+
+    if (!leaf) {
+      leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf("split");
+      if (leaf) {
+        await leaf.setViewState({
+          type: VIEW_TYPE_MARKDOWN_MINDMAP,
+          active: false,
+        });
+      }
+    }
+
+    if (!leaf || !(leaf.view instanceof MarkdownMindMapView)) return;
+    workspace.revealLeaf(leaf);
+    if (mdView.file && mdView.file.extension === "md") {
+      await leaf.view.bindFile(mdView.file);
+    }
+    leaf.view.locateBySourceLine(line);
   }
 
   async loadSettings(): Promise<void> {

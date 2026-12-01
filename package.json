@@ -7,7 +7,8 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "typecheck": "tsc -noEmit -skipLibCheck",
-    "sync": "node scripts/sync-to-vault.mjs"
+    "sync": "node scripts/sync-to-vault.mjs",
+    "test": "node tests/run-tests.mjs"
   },
   "keywords": [
     "obsidian",

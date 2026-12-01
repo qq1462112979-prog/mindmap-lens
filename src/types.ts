@@ -1,3 +1,8 @@
+export interface MindLink {
+  label: string;
+  href: string;
+}
+
 export interface MindNode {
   id: string;
   parentId: string | null;
@@ -6,6 +11,7 @@ export interface MindNode {
   notes?: string;
   labels?: string[];
   href?: string;
+  links?: MindLink[];
   sourceLine?: number;
   checked?: boolean;
   children: MindNode[];
@@ -62,6 +68,7 @@ export interface MindMapStudioSettings {
   customVGap: number;
   colorTheme: ColorTheme;
   showNoteBadge: boolean;
+  enableOpmlExtensions: boolean;
   notePreferences: Record<string, NoteViewPreferences>;
 }
 
@@ -77,5 +84,6 @@ export const DEFAULT_SETTINGS: MindMapStudioSettings = {
   customVGap: 18,
   colorTheme: "obsidian",
   showNoteBadge: false,
+  enableOpmlExtensions: true,
   notePreferences: {},
 };

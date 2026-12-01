@@ -152,3 +152,24 @@
 
 ### 构建、实测与同步
 - `npm run build` 零错误通过；图片嵌入行过滤实测通过；`npm run sync` 已将 `main.js`（65022 bytes）、`manifest.json`（273 bytes）、`styles.css`（13912 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。
+
+---
+
+## 2026-12-02 · 阶段四：全功能闭环、格式扩展与自动化测试集
+
+### 本阶段完成内容
+1. **共享控制面板与 XMind 视图筛选能力补齐（`src/views/ControlsBar.ts`、`src/views/MindMapView.ts`）**
+   - 抽取共享 `renderControlsBar` 组件，XMind / OPML / MM 视图同步接入关键词/`#标签` 筛选、最大深度截断、分支聚焦、布局/连线/间距/配色实时切换。
+   - 双视图工具栏新增「展开到 1/2/3/全部层级」下拉与 `Ctrl+0` 适应屏幕快捷键。
+2. **编辑器 → 导图反向同步定位（`src/main.ts`、`src/views/MarkdownMindMapView.ts`）**
+   - 新增命令 `在导图中定位当前光标所在行` 及 Markdown 编辑器右键菜单「在导图中定位此行」，自动匹配最近源码行对应的节点并展开居中选中。
+3. **单行多链接与 OPML / FreeMind `.mm` 解析扩展（`src/types.ts`、`src/parsers/markdown.ts`、`src/parsers/opml.ts`、`src/views/CanvasRenderer.ts`、`src/settings.ts`）**
+   - `MindNode` 新增 `links?: MindLink[]` 保留单行全部链接，详情浮窗逐条展示可点链接。
+   - 新增 `parseOpmlOrMmToSheet` 支持 `.opml` 与 `.mm` 离线只读浏览，并在设置页提供扩展名关联开关。
+4. **自动化测试集与使用文档（`tests/run-tests.mjs`、`package.json`、`README.md`、`AGENTS.md`）**
+   - 新增基于 `node:test` 的零依赖测试脚本 `npm test`，覆盖 `MiniZipReader`、`parseXMindBuffer`、`parseMarkdownToSheet`、`transformSheet` 与 `parseOpmlOrMmToSheet`。
+
+### 验证与同步结果
+- `npm test`：5/5 用例全部通过。
+- `npm run build`（含 `tsc -noEmit -skipLibCheck`）：零错误通过。
+- `npm run sync`：已将 `main.js`（74352 bytes）、`manifest.json`、`styles.css`（13912 bytes）同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-studio\`。

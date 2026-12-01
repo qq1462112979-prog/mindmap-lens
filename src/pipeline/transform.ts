@@ -22,6 +22,7 @@ function cloneNode(
     notes: hideNotes ? undefined : node.notes,
     labels: node.labels ? [...node.labels] : undefined,
     href: node.href,
+    links: node.links ? node.links.map((l) => ({ ...l })) : undefined,
     sourceLine: node.sourceLine,
     checked: node.checked,
     children,

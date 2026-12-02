@@ -1,9 +1,17 @@
-import { FileView, Notice, TFile, WorkspaceLeaf } from "obsidian";
+import { FileView, Menu, Notice, normalizePath, TFile, WorkspaceLeaf } from "obsidian";
 import type MindMapStudioPlugin from "../main";
 import { parseOpmlOrMmToSheet } from "../parsers/opml";
 import { parseXMindBuffer } from "../parsers/xmind";
 import { transformSheet } from "../pipeline/transform";
 import { stripInlineMarkdown } from "../utils/inlineMarkdown";
+import {
+  exportSheetToMarkdown,
+  sanitizeMarkdownFilename,
+} from "../utils/markdownExporter";
+import {
+  captureSheetReadingState,
+  restoreSheetReadingState,
+} from "../utils/readingState";
 import {
   ColorTheme,
   LayoutDirection,
@@ -59,6 +67,8 @@ export class XMindFileView extends FileView {
 
   private readonly canvasRenderer = new CanvasRenderer();
   private readonly outlineRenderer = new OutlineRenderer();
+  private loadedFilePath: string | null = null;
+  private readingStateTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(leaf: WorkspaceLeaf, plugin: MindMapStudioPlugin) {
@@ -91,6 +101,7 @@ export class XMindFileView extends FileView {
   }
 
   async onClose(): Promise<void> {
+    this.flushReadingState();
     document.removeEventListener("keydown", this.onKeyDownBound);
     this.canvasRenderer.destroy();
     this.revokeThumbnail();
@@ -105,6 +116,8 @@ export class XMindFileView extends FileView {
   }
 
   async onLoadFile(file: TFile): Promise<void> {
+    this.flushReadingState();
+    this.loadedFilePath = file.path;
     this.revokeThumbnail();
     this.contentEl.empty();
     this.rawSheets = [];
@@ -148,9 +161,19 @@ export class XMindFileView extends FileView {
         }
       }
 
-      this.initSheetState(0);
+      const savedFileState = this.plugin.getFileReadingState(file.path);
+      const savedSheetIdx = savedFileState?.sheetIdx;
+      const initialSheetIdx =
+        typeof savedSheetIdx === "number" &&
+        savedSheetIdx >= 0 &&
+        savedSheetIdx < this.rawSheets.length
+          ? savedSheetIdx
+          : 0;
+
+      this.initSheetState(initialSheetIdx);
+      const restored = this.restoreCurrentSheetReadingState();
       this.buildShell();
-      this.applyTransformAndRender(true);
+      this.applyTransformAndRender(!restored);
     } catch (err) {
       this.contentEl.empty();
       const errBox = this.contentEl.createDiv({
@@ -178,6 +201,87 @@ export class XMindFileView extends FileView {
     this.expandedIds.clear();
     this.nodeMap.clear();
     this.selectedNodeId = null;
+  }
+
+  private getReadingKeyMode(): "id" | "path" {
+    return this.file?.extension.toLowerCase() === "xmind" ? "id" : "path";
+  }
+
+  private restoreCurrentSheetReadingState(): boolean {
+    const filePath = this.loadedFilePath;
+    const rawSheet = this.rawSheets[this.currentSheetIdx];
+    if (!filePath || !rawSheet || !rawSheet.rootTopic) {
+      this.canvasRenderer.resetViewport();
+      return false;
+    }
+    const saved = this.plugin.getFileReadingState(filePath)?.sheets[rawSheet.id];
+    if (!saved) {
+      this.canvasRenderer.resetViewport();
+      return false;
+    }
+
+    const restored = restoreSheetReadingState(rawSheet.rootTopic, saved);
+    if (restored.fallbackToDefault) {
+      this.canvasRenderer.resetViewport();
+      return false;
+    }
+
+    this.expandedIds.clear();
+    restored.expandedIds.forEach((id) => this.expandedIds.add(id));
+    this.selectedNodeId = restored.selectedNodeId;
+    if (restored.viewport) {
+      this.canvasRenderer.setViewportState(restored.viewport);
+    } else {
+      this.canvasRenderer.resetViewport();
+    }
+    return true;
+  }
+
+  private scheduleSaveReadingState(): void {
+    if (this.readingStateTimer) clearTimeout(this.readingStateTimer);
+    this.readingStateTimer = setTimeout(() => {
+      this.readingStateTimer = null;
+      this.persistReadingStateNow();
+    }, 400);
+  }
+
+  private flushReadingState(): void {
+    if (this.readingStateTimer) {
+      clearTimeout(this.readingStateTimer);
+      this.readingStateTimer = null;
+    }
+    this.persistReadingStateNow();
+  }
+
+  private persistReadingStateNow(): void {
+    const filePath = this.loadedFilePath;
+    const rawSheet = this.rawSheets[this.currentSheetIdx];
+    if (!filePath || !rawSheet || !rawSheet.rootTopic) return;
+
+    const rootTopic = rawSheet.rootTopic;
+    const isTemporaryView = Boolean(this.filterQuery || this.focusNodeId);
+    const sheetId = rawSheet.id;
+    const sheetIdx = this.currentSheetIdx;
+    const keyMode = this.getReadingKeyMode();
+    const viewport = this.canvasRenderer.getViewportState();
+
+    void this.plugin.updateFileReadingState(filePath, (prev) => {
+      const sheets = { ...(prev?.sheets ?? {}) };
+      if (!isTemporaryView) {
+        sheets[sheetId] = captureSheetReadingState(
+          rootTopic,
+          this.expandedIds,
+          this.selectedNodeId,
+          keyMode,
+          viewport
+        );
+      }
+      return {
+        sheetIdx,
+        sheets,
+        updatedAt: Date.now(),
+      };
+    });
   }
 
   private applyTransformAndRender(resetExpand: boolean): void {
@@ -273,9 +377,11 @@ export class XMindFileView extends FileView {
         if (idx === this.currentSheetIdx) opt.selected = true;
       });
       select.addEventListener("change", () => {
+        this.flushReadingState();
         this.initSheetState(Number(select.value));
-        this.canvasRenderer.resetViewport();
-        this.applyTransformAndRender(true);
+        const restored = this.restoreCurrentSheetReadingState();
+        this.applyTransformAndRender(!restored);
+        this.scheduleSaveReadingState();
       });
     } else if (sheet) {
       leftGroup.createSpan({
@@ -427,6 +533,37 @@ export class XMindFileView extends FileView {
       void this.canvasRenderer.exportPng(this.file?.basename || "xmind");
     });
 
+    const exportMdBtn = rightGroup.createEl("button", {
+      cls: "mms-btn",
+      text: "转存MD",
+      title: "将当前导图（或聚焦分支）单向转为 Markdown 笔记",
+    });
+    exportMdBtn.addEventListener("click", (e) => {
+      const sheet = this.displaySheet;
+      if (!sheet || !sheet.rootTopic) {
+        new Notice("当前没有可转存的导图内容");
+        return;
+      }
+      const menu = new Menu();
+      menu.addItem((item) => {
+        item
+          .setTitle("转存为新 Markdown 笔记")
+          .setIcon("file-plus")
+          .onClick(() => {
+            void this.exportAsMarkdownNote(sheet);
+          });
+      });
+      menu.addItem((item) => {
+        item
+          .setTitle("复制为 Markdown")
+          .setIcon("copy")
+          .onClick(() => {
+            void this.copyAsMarkdown(sheet);
+          });
+      });
+      menu.showAtMouseEvent(e);
+    });
+
     const toggleControlsBtn = rightGroup.createEl("button", {
       cls: `mms-btn ${this.showControls ? "mms-btn-primary" : ""}`,
       text: "筛选/样式",
@@ -459,6 +596,11 @@ export class XMindFileView extends FileView {
     this.updateSearchCounter();
   }
 
+  applySettingsUpdate(): void {
+    this.refreshControlsPanel();
+    this.renderBody();
+  }
+
   private refreshControlsPanel(): void {
     if (!this.controlsEl) return;
     renderControlsBar(
@@ -475,6 +617,7 @@ export class XMindFileView extends FileView {
         maxDepth: this.maxDepth,
         filterQuery: this.filterQuery,
         onlyUncheckedTodo: false,
+        mocAggregate: false,
         hideNotes: this.hideNotes,
       },
       {
@@ -508,6 +651,62 @@ export class XMindFileView extends FileView {
         },
       }
     );
+  }
+
+  private async exportAsMarkdownNote(sheet: MindSheet): Promise<void> {
+    const markdown = exportSheetToMarkdown(sheet, {
+      includeNotes: !this.hideNotes,
+    });
+    if (!markdown) {
+      new Notice("导出内容为空");
+      return;
+    }
+
+    const baseName = sanitizeMarkdownFilename(this.file?.basename || sheet.title || "mindmap");
+    const focusSuffix =
+      this.focusNodeId && sheet.rootTopic
+        ? ` - ${sanitizeMarkdownFilename(stripInlineMarkdown(sheet.rootTopic.title))}`
+        : "";
+    const stem = `${baseName}${focusSuffix}`;
+    const folderPath = this.file?.parent?.path ?? "";
+
+    let targetPath = normalizePath(
+      folderPath ? `${folderPath}/${stem}.md` : `${stem}.md`
+    );
+    let idx = 1;
+    while (this.app.vault.getAbstractFileByPath(targetPath)) {
+      targetPath = normalizePath(
+        folderPath ? `${folderPath}/${stem} (${idx}).md` : `${stem} (${idx}).md`
+      );
+      idx++;
+    }
+
+    try {
+      const created = await this.app.vault.create(targetPath, markdown);
+      const leaf = this.app.workspace.getLeaf("tab");
+      await leaf.openFile(created);
+      new Notice(`已转存 Markdown 笔记：${created.path}`);
+    } catch (err) {
+      new Notice(
+        `转存 Markdown 失败：${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  private async copyAsMarkdown(sheet: MindSheet): Promise<void> {
+    const markdown = exportSheetToMarkdown(sheet, {
+      includeNotes: !this.hideNotes,
+    });
+    if (!markdown) {
+      new Notice("导出内容为空");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(markdown);
+      new Notice("已复制为 Markdown 格式");
+    } catch {
+      new Notice("无法写入剪贴板，请尝试使用「转存为新 Markdown 笔记」");
+    }
   }
 
   private openExternal(): void {
@@ -628,6 +827,7 @@ export class XMindFileView extends FileView {
       );
     }
     toExpand.forEach((id) => this.expandedIds.add(id));
+    this.scheduleSaveReadingState();
     this.renderBody();
   }
 
@@ -647,6 +847,7 @@ export class XMindFileView extends FileView {
       }
     };
     walk(sheet.rootTopic);
+    this.scheduleSaveReadingState();
     this.renderBody();
   }
 
@@ -657,6 +858,7 @@ export class XMindFileView extends FileView {
     if (root.children.length > 0) {
       this.expandedIds.add(root.id);
     }
+    this.scheduleSaveReadingState();
     this.renderBody();
     if (this.viewMode === "mindmap") {
       this.canvasRenderer.fitToScreen();
@@ -669,6 +871,7 @@ export class XMindFileView extends FileView {
     } else {
       this.expandedIds.add(nodeId);
     }
+    this.scheduleSaveReadingState();
     this.renderBody();
   }
 
@@ -714,8 +917,11 @@ export class XMindFileView extends FileView {
         customVGap: this.plugin.settings.customVGap,
         colorTheme: this.colorTheme,
         showNoteBadge: this.plugin.settings.showNoteBadge,
+        app: this.app,
+        sourcePath: this.file?.path ?? "",
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
+          this.scheduleSaveReadingState();
         },
         onToggleExpand: (nodeId) => this.toggleNodeExpand(nodeId),
         onFocusSubtree: (node) => {
@@ -723,6 +929,9 @@ export class XMindFileView extends FileView {
           this.applyTransformAndRender(true);
         },
         onOpenLink: openLink,
+        onViewportChange: () => {
+          this.scheduleSaveReadingState();
+        },
       });
     } else if (this.viewMode === "outline") {
       this.outlineRenderer.render(this.bodyEl, {

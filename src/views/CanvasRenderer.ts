@@ -1,11 +1,13 @@
-import { Notice } from "obsidian";
+import { App, Component, MarkdownRenderer, Notice } from "obsidian";
 import {
   ColorTheme,
   LayoutDirection,
   LineStyle,
   MindNode,
   NodeSpacing,
+  ViewportState,
 } from "../types";
+import { normalizeViewportState } from "../utils/readingState";
 import {
   InlineSegment,
   InlineStyle,
@@ -13,6 +15,8 @@ import {
   tokenizeInlineMarkdown,
 } from "../utils/inlineMarkdown";
 import { renderInlineMarkdown } from "./inlineRenderer";
+import { formatExternalSourceName } from "../utils/mocAggregator";
+import { createTodoCheckbox } from "./todoCheckbox";
 
 export interface NodeSize {
   w: number;
@@ -60,10 +64,14 @@ export interface CanvasRenderOptions {
   customVGap?: number;
   colorTheme?: ColorTheme;
   showNoteBadge?: boolean;
+  app?: App;
+  sourcePath?: string;
   onSelectNode: (node: MindNode) => void;
   onToggleExpand: (nodeId: string) => void;
   onFocusSubtree?: (node: MindNode) => void;
   onOpenLink?: (href: string, node: MindNode) => void;
+  onToggleTodo?: (node: MindNode) => void;
+  onViewportChange?: (state: ViewportState) => void;
 }
 
 interface VisibleDomEntry {
@@ -104,6 +112,7 @@ export class CanvasRenderer {
   private lastDomMap = new Map<string, HTMLElement>();
   private lastItemMap = new Map<string, LayoutItem>();
   private applyTransformFn: (() => void) | null = null;
+  private inspectorComponent: Component | null = null;
 
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: () => void;
@@ -120,6 +129,7 @@ export class CanvasRenderer {
   destroy(): void {
     window.removeEventListener("pointermove", this.onPointerMoveBound);
     window.removeEventListener("pointerup", this.onPointerUpBound);
+    this.clearInspector(this.lastViewport);
     this.lastLayout = null;
     this.lastViewport = null;
     this.lastStage = null;
@@ -129,10 +139,44 @@ export class CanvasRenderer {
     this.applyTransformFn = null;
   }
 
+  private clearInspector(viewport?: HTMLElement | null): void {
+    if (this.inspectorComponent) {
+      this.inspectorComponent.unload();
+      this.inspectorComponent = null;
+    }
+    if (viewport) {
+      viewport.querySelectorAll(".mms-inspector").forEach((el) => el.remove());
+    }
+  }
+
   resetViewport(): void {
     this.scale = 1;
     this.panX = 40;
     this.panY = 40;
+  }
+
+  getViewportState(): ViewportState {
+    return {
+      scale: this.scale,
+      panX: this.panX,
+      panY: this.panY,
+    };
+  }
+
+  setViewportState(state: ViewportState): void {
+    const normalized = normalizeViewportState(state);
+    if (!normalized) {
+      this.resetViewport();
+      return;
+    }
+    this.scale = normalized.scale;
+    this.panX = normalized.panX;
+    this.panY = normalized.panY;
+    if (this.applyTransformFn) this.applyTransformFn();
+  }
+
+  private notifyViewportChange(): void {
+    this.lastOptions?.onViewportChange?.(this.getViewportState());
   }
 
   fitToScreen(): void {
@@ -152,6 +196,7 @@ export class CanvasRenderer {
       (rect.height - this.lastLayout.height * this.scale) / 2
     );
     if (this.applyTransformFn) this.applyTransformFn();
+    this.notifyViewportChange();
   }
 
   render(container: HTMLElement, options: CanvasRenderOptions): void {
@@ -176,8 +221,10 @@ export class CanvasRenderer {
       onToggleExpand,
       onFocusSubtree,
       onOpenLink,
+      onToggleTodo,
     } = options;
 
+    this.clearInspector(this.lastViewport);
     this.lastOptions = options;
     this.lastDomMap.clear();
     this.lastItemMap.clear();
@@ -212,11 +259,13 @@ export class CanvasRenderer {
       const isMatch = matchSet.has(node.id);
       const isActiveMatch = node.id === activeMatchId;
       const labels = node.labels ?? [];
+      const isExternal = Boolean(node.sourceFilePath);
 
       const el = stage.createDiv({
         cls: [
           "mms-node",
           `depth-${Math.min(node.depth, 4)}`,
+          isExternal ? "mms-node-external" : "",
           isSelected ? "is-selected" : "",
           isMatch ? "is-match" : "",
           isActiveMatch ? "is-active-match" : "",
@@ -225,19 +274,31 @@ export class CanvasRenderer {
           .join(" "),
       });
 
-      const titleRow = el.createDiv({ cls: "mms-node-title" });
-      if (typeof node.checked === "boolean") {
-        titleRow.createSpan({
-          cls: `mms-todo-badge ${node.checked ? "is-checked" : ""}`,
-          text: node.checked ? "☑ " : "☐ ",
-        });
+      const hasTodo = typeof node.checked === "boolean";
+      const titleRow = el.createDiv({
+        cls: hasTodo ? "mms-node-title has-todo" : "mms-node-title",
+      });
+      if (hasTodo) {
+        createTodoCheckbox(titleRow, node, onToggleTodo);
       }
-      const titleTextEl = titleRow.createSpan();
+      const titleTextEl = titleRow.createSpan({
+        cls:
+          hasTodo && node.checked
+            ? "mms-todo-text is-checked"
+            : "mms-todo-text",
+      });
       renderInlineMarkdown(titleTextEl, node.title);
 
       const showNoteTag = Boolean(showNoteBadge && node.notes);
-      if (showNoteTag || node.href || labels.length > 0) {
+      if (showNoteTag || node.href || labels.length > 0 || node.sourceFilePath) {
         const metaEl = el.createDiv({ cls: "mms-node-meta" });
+        if (node.sourceFilePath) {
+          metaEl.createSpan({
+            cls: "mms-meta-tag mms-meta-external",
+            text: `↗ ${formatExternalSourceName(node.sourceFilePath)}`,
+            attr: { title: `来自外部笔记：${node.sourceFilePath}` },
+          });
+        }
         if (showNoteTag && node.notes) {
           const preview =
             node.notes.length > 120
@@ -407,17 +468,24 @@ export class CanvasRenderer {
       e.stopPropagation();
       this.scale = Math.max(0.2, this.scale - 0.15);
       applyTransform();
+      this.notifyViewportChange();
     });
     zoomInBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.scale = Math.min(2.5, this.scale + 0.15);
       applyTransform();
+      this.notifyViewportChange();
     });
 
     viewport.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
-      if (target && target.closest("button, a, .mms-inspector")) return;
+      if (
+        target &&
+        target.closest("button, a, input, .mms-inspector, .mms-todo-checkbox")
+      ) {
+        return;
+      }
       viewport.focus({ preventScroll: true });
       this.isDragging = true;
       this.dragMoved = false;
@@ -454,6 +522,7 @@ export class CanvasRenderer {
           this.panX -= e.deltaX || e.deltaY;
         }
         applyTransform();
+        this.notifyViewportChange();
       },
       { passive: false }
     );
@@ -469,6 +538,7 @@ export class CanvasRenderer {
             rect.height / 2 - (targetItem.y + targetItem.h / 2) * this.scale;
         }
         applyTransform();
+        this.notifyViewportChange();
       });
     } else {
       applyTransform();
@@ -713,6 +783,7 @@ export class CanvasRenderer {
 
     if (changed) {
       this.applyTransformFn();
+      this.notifyViewportChange();
     }
   }
 
@@ -843,6 +914,9 @@ export class CanvasRenderer {
     this.isDragging = false;
     if (this.lastViewport) {
       this.lastViewport.removeClass("is-dragging");
+    }
+    if (this.dragMoved) {
+      this.notifyViewportChange();
     }
     setTimeout(() => {
       this.dragMoved = false;
@@ -1028,7 +1102,7 @@ export class CanvasRenderer {
     onFocusSubtree?: (node: MindNode) => void,
     onOpenLink?: (href: string, node: MindNode) => void
   ): void {
-    viewport.querySelectorAll(".mms-inspector").forEach((el) => el.remove());
+    this.clearInspector(viewport);
     const labels = node.labels ?? [];
     const links =
       node.links && node.links.length > 0
@@ -1036,10 +1110,23 @@ export class CanvasRenderer {
         : node.href
           ? [{ label: node.href, href: node.href }]
           : [];
-    const hasMeta = Boolean(node.notes || links.length > 0 || labels.length > 0);
+    const hasMeta = Boolean(
+      node.notes || links.length > 0 || labels.length > 0 || node.sourceFilePath
+    );
     if (!hasMeta && !onFocusSubtree) return;
 
     const panel = viewport.createDiv({ cls: "mms-inspector" });
+    panel.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+    });
+    panel.addEventListener(
+      "wheel",
+      (e) => {
+        e.stopPropagation();
+      },
+      { passive: true }
+    );
+
     const header = panel.createDiv({ cls: "mms-inspector-header" });
     const inspectorTitleEl = header.createSpan({ cls: "mms-inspector-title" });
     renderInlineMarkdown(inspectorTitleEl, node.title);
@@ -1061,11 +1148,18 @@ export class CanvasRenderer {
     });
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      panel.remove();
+      this.clearInspector(viewport);
     });
 
-    if (labels.length > 0) {
+    if (node.sourceFilePath || labels.length > 0) {
       const labelRow = panel.createDiv({ cls: "mms-inspector-labels" });
+      if (node.sourceFilePath) {
+        labelRow.createSpan({
+          cls: "mms-meta-tag mms-meta-external",
+          text: `外部笔记：${formatExternalSourceName(node.sourceFilePath)}`,
+          attr: { title: node.sourceFilePath },
+        });
+      }
       labels.forEach((lb) =>
         labelRow.createSpan({ cls: "mms-meta-tag", text: lb })
       );
@@ -1092,7 +1186,42 @@ export class CanvasRenderer {
       }
     }
     if (node.notes) {
-      panel.createDiv({ cls: "mms-inspector-notes", text: node.notes });
+      const app = this.lastOptions?.app;
+      if (app) {
+        const notesEl = panel.createDiv({
+          cls: "mms-inspector-notes markdown-rendered",
+        });
+        const comp = new Component();
+        comp.load();
+        this.inspectorComponent = comp;
+        void MarkdownRenderer.render(
+          app,
+          node.notes,
+          notesEl,
+          this.lastOptions?.sourcePath ?? "",
+          comp
+        );
+        notesEl.addEventListener("click", (e) => {
+          const anchor = (e.target as HTMLElement | null)?.closest("a");
+          if (!anchor) return;
+          const rawHref =
+            anchor.getAttribute("data-href") || anchor.getAttribute("href");
+          if (!rawHref) return;
+          if (onOpenLink) {
+            e.preventDefault();
+            e.stopPropagation();
+            const resolvedHref = anchor.classList.contains("internal-link")
+              ? `[[${rawHref}]]`
+              : rawHref;
+            onOpenLink(resolvedHref, node);
+          }
+        });
+      } else {
+        panel.createDiv({
+          cls: "mms-inspector-notes is-plain",
+          text: node.notes,
+        });
+      }
     }
   }
 }

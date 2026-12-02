@@ -9,6 +9,12 @@ import type MindMapStudioPlugin from "../main";
 import { parseMarkdownToSheet } from "../parsers/markdown";
 import { transformSheet } from "../pipeline/transform";
 import { stripInlineMarkdown } from "../utils/inlineMarkdown";
+import { aggregateMocSheet } from "../utils/mocAggregator";
+import { toggleMarkdownTodoLine } from "../utils/todoToggle";
+import {
+  captureSheetReadingState,
+  restoreSheetReadingState,
+} from "../utils/readingState";
 import {
   ColorTheme,
   LayoutDirection,
@@ -47,6 +53,9 @@ export class MarkdownMindMapView extends ItemView {
 
   private filterQuery = "";
   private onlyUncheckedTodo = false;
+  private mocAggregate = false;
+  private mocAggregateOverridden = false;
+  private mocLinkedCount = 0;
   private hideNotes = false;
   private maxDepth: number | null = null;
   private focusNodeId: string | null = null;
@@ -71,6 +80,10 @@ export class MarkdownMindMapView extends ItemView {
   private readonly canvasRenderer = new CanvasRenderer();
   private readonly outlineRenderer = new OutlineRenderer();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private readingStateTimer: ReturnType<typeof setTimeout> | null = null;
+  private rebuildSeq = 0;
+  private suppressFollowPath: string | null = null;
+  private isTogglingTodo = false;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(leaf: WorkspaceLeaf, plugin: MindMapStudioPlugin) {
@@ -106,6 +119,10 @@ export class MarkdownMindMapView extends ItemView {
     this.registerEvent(
       this.app.workspace.on("file-open", (file) => {
         if (file && file.extension === "md") {
+          if (this.suppressFollowPath && file.path === this.suppressFollowPath) {
+            this.suppressFollowPath = null;
+            return;
+          }
           void this.bindFile(file);
         }
       })
@@ -132,6 +149,7 @@ export class MarkdownMindMapView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.flushReadingState();
     document.removeEventListener("keydown", this.onKeyDownBound);
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.canvasRenderer.destroy();
@@ -141,6 +159,9 @@ export class MarkdownMindMapView extends ItemView {
   async bindFile(file: TFile, forceReapplyPrefs = true): Promise<void> {
     if (file.extension !== "md") return;
     const isNewFile = !this.activeFile || this.activeFile.path !== file.path;
+    if (isNewFile && this.activeFile && this.rawSheet) {
+      this.flushReadingState();
+    }
     this.activeFile = file;
 
     if (isNewFile && forceReapplyPrefs) {
@@ -153,7 +174,7 @@ export class MarkdownMindMapView extends ItemView {
     }
 
     const content = await this.app.vault.cachedRead(file);
-    this.rebuildTree(content, isNewFile);
+    await this.rebuildTree(content, isNewFile);
     this.updateHeaderLabel();
   }
 
@@ -171,6 +192,9 @@ export class MarkdownMindMapView extends ItemView {
     let bestLine = -1;
 
     for (const node of this.nodeMap.values()) {
+      if (node.sourceFilePath && node.sourceFilePath !== this.activeFile?.path) {
+        continue;
+      }
       if (typeof node.sourceLine !== "number") continue;
       if (node.sourceLine === targetLine) {
         bestNode = node;
@@ -199,6 +223,8 @@ export class MarkdownMindMapView extends ItemView {
     this.maxDepth = prefs.maxDepth !== undefined ? prefs.maxDepth : null;
     this.hideNotes = prefs.hideNotes ?? false;
     this.onlyUncheckedTodo = prefs.onlyUncheckedTodo ?? false;
+    this.mocAggregateOverridden = prefs.mocAggregate !== undefined;
+    this.mocAggregate = prefs.mocAggregate ?? s.defaultMocAggregate;
     this.fontSize = s.fontSize;
   }
 
@@ -213,23 +239,202 @@ export class MarkdownMindMapView extends ItemView {
       maxDepth: this.maxDepth,
       hideNotes: this.hideNotes,
       onlyUncheckedTodo: this.onlyUncheckedTodo,
+      ...(this.mocAggregateOverridden ? { mocAggregate: this.mocAggregate } : {}),
     });
   }
 
   private scheduleRefreshFromText(text: string): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
-      this.rebuildTree(text, false);
+      void this.rebuildTree(text, false);
     }, 220);
   }
 
-  private rebuildTree(markdownText: string, resetExpand: boolean): void {
+  async applySettingsUpdate(
+    options: { rebuildData?: boolean; expandMocSubtrees?: boolean } = {}
+  ): Promise<void> {
+    const s = this.plugin.settings;
+    this.fontSize = s.fontSize;
+    if (!this.mocAggregateOverridden) {
+      this.mocAggregate = s.defaultMocAggregate;
+    }
+    this.refreshControlsPanel();
+
+    if ((options.rebuildData || options.expandMocSubtrees) && this.activeFile) {
+      const content = await this.app.vault.cachedRead(this.activeFile);
+      await this.rebuildTree(content, false, Boolean(options.expandMocSubtrees));
+      this.updateHeaderLabel();
+      return;
+    }
+
+    this.renderBody();
+  }
+
+  private async rebuildTree(
+    markdownText: string,
+    isNewFile: boolean,
+    expandMocSubtrees = false
+  ): Promise<void> {
+    const seq = ++this.rebuildSeq;
+    const expectedPath = this.activeFile?.path ?? "";
     const title = this.activeFile ? this.activeFile.basename : "Markdown 导图";
-    this.rawSheet = parseMarkdownToSheet(markdownText, {
+    const prevTransientState =
+      !isNewFile && this.rawSheet?.rootTopic
+        ? captureSheetReadingState(
+            this.rawSheet.rootTopic,
+            this.expandedIds,
+            this.selectedNodeId,
+            "path"
+          )
+        : null;
+
+    let nextSheet = parseMarkdownToSheet(markdownText, {
       title,
       mode: this.splitMode,
     });
-    this.applyTransformAndRender(resetExpand);
+    let nextMocCount = 0;
+
+    if (this.mocAggregate && this.activeFile) {
+      const s = this.plugin.settings;
+      const mocResult = await aggregateMocSheet(
+        nextSheet,
+        this.activeFile.path,
+        async (linkTarget, sourcePath) => {
+          const dest = this.app.metadataCache.getFirstLinkpathDest(
+            linkTarget,
+            sourcePath
+          );
+          if (!(dest instanceof TFile) || dest.extension !== "md") return null;
+          const subMarkdown = await this.app.vault.cachedRead(dest);
+          return {
+            path: dest.path,
+            title: dest.basename,
+            markdown: subMarkdown,
+          };
+        },
+        {
+          maxLinkedNotes: s.mocMaxLinkedNotes,
+          maxSubDepth: s.mocMaxSubDepth,
+          maxSubNodesPerNote: s.mocMaxSubNodesPerNote,
+        }
+      );
+      if (seq !== this.rebuildSeq || this.activeFile?.path !== expectedPath) {
+        return;
+      }
+      nextSheet = mocResult.sheet;
+      nextMocCount = mocResult.aggregatedNoteCount;
+    }
+
+    this.rawSheet = nextSheet;
+    this.mocLinkedCount = nextMocCount;
+
+    if (isNewFile && this.activeFile && this.rawSheet.rootTopic) {
+      const saved = this.plugin.getFileReadingState(this.activeFile.path)?.sheets[
+        this.rawSheet.id
+      ];
+      if (saved) {
+        const restored = restoreSheetReadingState(this.rawSheet.rootTopic, saved);
+        if (!restored.fallbackToDefault) {
+          this.expandedIds.clear();
+          restored.expandedIds.forEach((id) => this.expandedIds.add(id));
+          this.selectedNodeId = restored.selectedNodeId;
+          if (restored.viewport) {
+            this.canvasRenderer.setViewportState(restored.viewport);
+          }
+          if (expandMocSubtrees) {
+            this.expandExternalSubtrees(this.rawSheet.rootTopic);
+          }
+          this.applyTransformAndRender(false);
+          return;
+        }
+      }
+    } else if (prevTransientState && this.rawSheet.rootTopic) {
+      const remapped = restoreSheetReadingState(
+        this.rawSheet.rootTopic,
+        prevTransientState
+      );
+      if (!remapped.fallbackToDefault) {
+        this.expandedIds.clear();
+        remapped.expandedIds.forEach((id) => this.expandedIds.add(id));
+        this.selectedNodeId = remapped.selectedNodeId;
+      }
+    }
+
+    if (expandMocSubtrees && this.rawSheet.rootTopic) {
+      this.expandExternalSubtrees(this.rawSheet.rootTopic);
+    }
+
+    this.applyTransformAndRender(isNewFile);
+  }
+
+  /**
+   * 仅展开 MOC 聚合产生的外部子笔记分支及其直系祖先，
+   * 保证调整「MOC 子笔记标题抽取深度」或开启 MOC 后立即在画布可见。
+   */
+  private expandExternalSubtrees(root: MindNode): void {
+    const walk = (node: MindNode, ancestors: string[]): void => {
+      if (node.sourceFilePath) {
+        for (const ancId of ancestors) {
+          this.expandedIds.add(ancId);
+        }
+        if (node.children.length > 0) {
+          this.expandedIds.add(node.id);
+        }
+      }
+      if (node.children.length === 0) return;
+      ancestors.push(node.id);
+      for (const child of node.children) {
+        walk(child, ancestors);
+      }
+      ancestors.pop();
+    };
+    walk(root, []);
+  }
+
+  private scheduleSaveReadingState(): void {
+    if (this.readingStateTimer) clearTimeout(this.readingStateTimer);
+    this.readingStateTimer = setTimeout(() => {
+      this.readingStateTimer = null;
+      this.persistReadingStateNow();
+    }, 400);
+  }
+
+  private flushReadingState(): void {
+    if (this.readingStateTimer) {
+      clearTimeout(this.readingStateTimer);
+      this.readingStateTimer = null;
+    }
+    this.persistReadingStateNow();
+  }
+
+  private persistReadingStateNow(): void {
+    const filePath = this.activeFile?.path;
+    const rawSheet = this.rawSheet;
+    if (!filePath || !rawSheet || !rawSheet.rootTopic) return;
+
+    const rootTopic = rawSheet.rootTopic;
+    const isTemporaryView = Boolean(
+      this.filterQuery || this.onlyUncheckedTodo || this.focusNodeId
+    );
+    const sheetId = rawSheet.id;
+    const viewport = this.canvasRenderer.getViewportState();
+
+    void this.plugin.updateFileReadingState(filePath, (prev) => {
+      const sheets = { ...(prev?.sheets ?? {}) };
+      if (!isTemporaryView) {
+        sheets[sheetId] = captureSheetReadingState(
+          rootTopic,
+          this.expandedIds,
+          this.selectedNodeId,
+          "path",
+          viewport
+        );
+      }
+      return {
+        sheets,
+        updatedAt: Date.now(),
+      };
+    });
   }
 
   private applyTransformAndRender(resetExpand: boolean): void {
@@ -287,8 +492,12 @@ export class MarkdownMindMapView extends ItemView {
       this.badgeEl.setText("未绑定笔记");
       return;
     }
+    const mocSuffix =
+      this.mocAggregate && this.mocLinkedCount > 0
+        ? ` · MOC +${this.mocLinkedCount}篇`
+        : "";
     this.badgeEl.setText(
-      `${this.activeFile.basename} · ${this.displaySheet.topicCount} 节点`
+      `${this.activeFile.basename} · ${this.displaySheet.topicCount} 节点${mocSuffix}`
     );
   }
 
@@ -505,6 +714,8 @@ export class MarkdownMindMapView extends ItemView {
         maxDepth: this.maxDepth,
         filterQuery: this.filterQuery,
         onlyUncheckedTodo: this.onlyUncheckedTodo,
+        mocAggregate: this.mocAggregate,
+        mocMaxLinkedNotes: this.plugin.settings.mocMaxLinkedNotes,
         hideNotes: this.hideNotes,
       },
       {
@@ -548,6 +759,17 @@ export class MarkdownMindMapView extends ItemView {
           this.onlyUncheckedTodo = checked;
           this.persistNotePreferences();
           this.applyTransformAndRender(false);
+        },
+        onMocAggregateChange: (enabled) => {
+          this.mocAggregate = enabled;
+          this.mocAggregateOverridden = true;
+          this.persistNotePreferences();
+          if (this.activeFile) {
+            void this.app.vault.cachedRead(this.activeFile).then(async (text) => {
+              await this.rebuildTree(text, false, enabled);
+              this.updateHeaderLabel();
+            });
+          }
         },
         onHideNotesChange: (hide) => {
           this.hideNotes = hide;
@@ -601,8 +823,11 @@ export class MarkdownMindMapView extends ItemView {
         customVGap: this.plugin.settings.customVGap,
         colorTheme: this.colorTheme,
         showNoteBadge: this.plugin.settings.showNoteBadge,
+        app: this.app,
+        sourcePath: this.activeFile?.path ?? "",
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
+          this.scheduleSaveReadingState();
           void this.jumpToSourceLine(node);
         },
         onToggleExpand: (nodeId) => this.toggleNodeExpand(nodeId),
@@ -611,6 +836,12 @@ export class MarkdownMindMapView extends ItemView {
           this.applyTransformAndRender(true);
         },
         onOpenLink: openLink,
+        onToggleTodo: (node) => {
+          void this.toggleTodoForNode(node);
+        },
+        onViewportChange: () => {
+          this.scheduleSaveReadingState();
+        },
       });
     } else {
       this.outlineRenderer.render(this.bodyEl, {
@@ -625,7 +856,70 @@ export class MarkdownMindMapView extends ItemView {
           void this.jumpToSourceLine(node);
         },
         onOpenLink: openLink,
+        onToggleTodo: (node) => {
+          void this.toggleTodoForNode(node);
+        },
       });
+    }
+  }
+
+  /**
+   * C2：单点待办写回，仅原地切换当前笔记对应行的 `[ ]` ↔ `[x]`，写前校验行号与标题一致性
+   */
+  private async toggleTodoForNode(node: MindNode): Promise<void> {
+    if (this.isTogglingTodo) return;
+    if (
+      !this.activeFile ||
+      typeof node.sourceLine !== "number" ||
+      typeof node.checked !== "boolean" ||
+      node.sourceFilePath
+    ) {
+      return;
+    }
+
+    const file = this.activeFile;
+    const sourceLine = node.sourceLine;
+    const expectedChecked = node.checked;
+    this.isTogglingTodo = true;
+
+    let failureReason: string | null = null;
+    let updatedContent: string | null = null;
+
+    try {
+      await this.app.vault.process(file, (data) => {
+        const res = toggleMarkdownTodoLine(
+          data,
+          sourceLine,
+          expectedChecked,
+          node.title
+        );
+        if (!res.ok) {
+          failureReason = res.reason;
+          return data;
+        }
+        failureReason = null;
+        updatedContent = res.updatedText;
+        return res.updatedText;
+      });
+
+      if (failureReason) {
+        new Notice(failureReason);
+        return;
+      }
+
+      if (updatedContent !== null && this.activeFile?.path === file.path) {
+        if (this.debounceTimer) {
+          clearTimeout(this.debounceTimer);
+          this.debounceTimer = null;
+        }
+        await this.rebuildTree(updatedContent, false);
+        this.updateHeaderLabel();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      new Notice(`待办状态写回失败：${msg}`);
+    } finally {
+      this.isTogglingTodo = false;
     }
   }
 
@@ -633,15 +927,23 @@ export class MarkdownMindMapView extends ItemView {
     if (!this.activeFile || typeof node.sourceLine !== "number") return;
     const line = node.sourceLine;
 
+    let targetFile = this.activeFile;
+    if (node.sourceFilePath && node.sourceFilePath !== this.activeFile.path) {
+      const linked = this.app.vault.getAbstractFileByPath(node.sourceFilePath);
+      if (!(linked instanceof TFile)) return;
+      targetFile = linked;
+      this.suppressFollowPath = targetFile.path;
+    }
+
     const mdLeaves = this.app.workspace.getLeavesOfType("markdown");
     let targetLeaf = mdLeaves.find((leaf) => {
       const view = leaf.view;
-      return view instanceof MarkdownView && view.file?.path === this.activeFile?.path;
+      return view instanceof MarkdownView && view.file?.path === targetFile.path;
     });
 
     if (!targetLeaf) {
       targetLeaf = this.app.workspace.getLeaf("tab");
-      await targetLeaf.openFile(this.activeFile);
+      await targetLeaf.openFile(targetFile);
     } else {
       this.app.workspace.setActiveLeaf(targetLeaf, { focus: false });
     }
@@ -650,7 +952,7 @@ export class MarkdownMindMapView extends ItemView {
     if (view instanceof MarkdownView && view.editor) {
       highlightEditorLine(view, line);
     } else {
-      new Notice(`已定位到第 ${line + 1} 行`);
+      new Notice(`已定位到 ${targetFile.basename} 第 ${line + 1} 行`);
     }
   }
 
@@ -660,6 +962,7 @@ export class MarkdownMindMapView extends ItemView {
     } else {
       this.expandedIds.add(nodeId);
     }
+    this.scheduleSaveReadingState();
     this.renderBody();
   }
 
@@ -681,6 +984,7 @@ export class MarkdownMindMapView extends ItemView {
       return;
     }
     toExpand.forEach((id) => this.expandedIds.add(id));
+    this.scheduleSaveReadingState();
     this.renderBody();
   }
 
@@ -695,6 +999,7 @@ export class MarkdownMindMapView extends ItemView {
       }
     };
     walk(root);
+    this.scheduleSaveReadingState();
     this.renderBody();
   }
 
@@ -705,6 +1010,7 @@ export class MarkdownMindMapView extends ItemView {
     if (root.children.length > 0) {
       this.expandedIds.add(root.id);
     }
+    this.scheduleSaveReadingState();
     this.renderBody();
     if (this.viewMode === "mindmap") {
       this.canvasRenderer.fitToScreen();

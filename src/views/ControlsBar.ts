@@ -18,6 +18,8 @@ export interface ControlsBarState {
   maxDepth: number | null;
   filterQuery: string;
   onlyUncheckedTodo: boolean;
+  mocAggregate: boolean;
+  mocMaxLinkedNotes?: number;
   hideNotes: boolean;
 }
 
@@ -30,6 +32,7 @@ export interface ControlsBarCallbacks {
   onMaxDepthChange: (depth: number | null) => void;
   onFilterQueryChange: (query: string) => void;
   onOnlyUncheckedTodoChange?: (checked: boolean) => void;
+  onMocAggregateChange?: (enabled: boolean) => void;
   onHideNotesChange: (hide: boolean) => void;
 }
 
@@ -168,6 +171,19 @@ export function renderControlsBar(
     todoCheck.checked = state.onlyUncheckedTodo;
     todoLabel.createSpan({ text: "仅未完成待办" });
     todoCheck.addEventListener("change", () => onTodo(todoCheck.checked));
+  }
+
+  if (state.showMarkdownOptions && callbacks.onMocAggregateChange) {
+    const onMoc = callbacks.onMocAggregateChange;
+    const maxNotes = state.mocMaxLinkedNotes ?? 20;
+    const mocLabel = panel.createEl("label", {
+      cls: "mms-control-check",
+      title: `将当前笔记中一层 [[双链]] 子笔记的标题骨架聚合到导图中（最多 ${maxNotes} 篇）`,
+    });
+    const mocCheck = mocLabel.createEl("input", { type: "checkbox" });
+    mocCheck.checked = state.mocAggregate;
+    mocLabel.createSpan({ text: "聚合双链 (MOC)" });
+    mocCheck.addEventListener("change", () => onMoc(mocCheck.checked));
   }
 
   const noteLabel = panel.createEl("label", { cls: "mms-control-check" });

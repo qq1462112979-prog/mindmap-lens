@@ -241,10 +241,22 @@
   border-left: 2.5px solid rgba(var(--interactive-accent-rgb, 100, 120, 240), 0.55);
 }
 
+.mms-node.mms-node-external {
+  border-style: dashed;
+  border-color: rgba(var(--interactive-accent-rgb, 100, 120, 240), 0.45);
+  background-color: var(--background-secondary-alt, var(--background-primary-alt));
+}
+
 .mms-node-title {
   font-size: var(--mms-node-font-size, 13px);
   line-height: 1.45;
   overflow-wrap: break-word;
+}
+
+.mms-node-title.has-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .mms-node.depth-0 .mms-node-title {
@@ -284,6 +296,20 @@
 .mms-node.depth-0 .mms-meta-tag {
   background-color: rgba(255, 255, 255, 0.2);
   color: var(--text-on-accent);
+}
+
+.mms-meta-external {
+  border: 1px dashed rgba(var(--interactive-accent-rgb, 100, 120, 240), 0.45);
+  background-color: rgba(var(--interactive-accent-rgb, 100, 120, 240), 0.08);
+  color: var(--text-muted);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mms-outline-line.is-external .mms-outline-text {
+  color: var(--text-muted);
 }
 
 .mms-toggle-pill {
@@ -351,8 +377,8 @@
   position: absolute;
   right: 14px;
   bottom: 14px;
-  width: 300px;
-  max-height: 220px;
+  width: min(380px, calc(100% - 28px));
+  max-height: 300px;
   overflow-y: auto;
   padding: 10px 12px;
   border-radius: 8px;
@@ -391,10 +417,85 @@
 }
 
 .mms-inspector-notes {
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-normal);
+  overflow-wrap: break-word;
+}
+
+.mms-inspector-notes.is-plain {
   white-space: pre-wrap;
   color: var(--text-muted);
+}
+
+.mms-inspector-notes > :first-child {
+  margin-top: 0;
+}
+
+.mms-inspector-notes > :last-child {
+  margin-bottom: 0;
+}
+
+.mms-inspector-notes p,
+.mms-inspector-notes ul,
+.mms-inspector-notes ol,
+.mms-inspector-notes blockquote {
+  margin: 0 0 6px;
+}
+
+.mms-inspector-notes ul,
+.mms-inspector-notes ol {
+  padding-left: 18px;
+}
+
+.mms-inspector-notes blockquote {
+  padding: 2px 8px;
+  border-left: 3px solid var(--interactive-accent);
+  color: var(--text-muted);
+}
+
+.mms-inspector-notes pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  overflow-x: auto;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.mms-inspector-notes code {
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+}
+
+.mms-inspector-notes :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background-color: var(--background-modifier-hover);
+}
+
+.mms-inspector-notes table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 6px 0;
+  font-size: 11.5px;
+  display: block;
+  overflow-x: auto;
+}
+
+.mms-inspector-notes th,
+.mms-inspector-notes td {
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.mms-inspector-notes th {
+  background-color: var(--background-primary-alt);
+  font-weight: 600;
 }
 
 /* 大纲视图 */
@@ -558,14 +659,66 @@
   flex-shrink: 0;
 }
 
-.mms-todo-badge {
-  font-family: var(--font-monospace);
-  color: var(--interactive-accent);
-  font-weight: 600;
+.mms-todo-checkbox {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  margin: 0.22em 0 0 0 !important;
+  box-shadow: none !important;
 }
 
-.mms-todo-badge.is-checked {
+.mms-todo-checkbox.is-interactive {
+  cursor: pointer;
+}
+
+.mms-todo-checkbox.is-interactive:hover {
+  border-color: var(--interactive-accent);
+}
+
+.mms-todo-checkbox.is-readonly:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.mms-outline-line .mms-todo-checkbox {
+  margin: 0 2px 0 0 !important;
+}
+
+.mms-todo-text.is-checked {
+  text-decoration: line-through;
   color: var(--text-muted);
+}
+
+.mms-node.depth-0 .mms-todo-text.is-checked {
+  color: var(--text-on-accent);
+  opacity: 0.78;
+}
+
+/* 设置页排版与滑块数值徽标 */
+.mms-settings-intro {
+  margin-bottom: 12px;
+}
+
+.mms-settings-intro h2 {
+  margin-bottom: 4px;
+}
+
+.mms-settings-container .setting-item-heading {
+  margin-top: 18px;
+  padding-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.mms-setting-slider-val {
+  display: inline-block;
+  min-width: 48px;
+  padding: 2px 6px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background-color: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 /* Markdown 编辑器跳转行闪烁高亮 */

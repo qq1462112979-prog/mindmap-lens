@@ -2,6 +2,7 @@ import { Editor, MarkdownView, Plugin, WorkspaceLeaf } from "obsidian";
 import { MindMapStudioSettingTab } from "./settings";
 import {
   DEFAULT_SETTINGS,
+  FileReadingState,
   MindMapStudioSettings,
   NoteViewPreferences,
 } from "./types";
@@ -145,11 +146,32 @@ export default class MindMapStudioPlugin extends Plugin {
       ...DEFAULT_SETTINGS,
       ...loaded,
       notePreferences: { ...(loaded?.notePreferences ?? {}) },
+      readingStates: { ...(loaded?.readingStates ?? {}) },
     };
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  notifyViewsOfSettingsChange(
+    options: { rebuildMarkdownData?: boolean; expandMocSubtrees?: boolean } = {}
+  ): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(
+      VIEW_TYPE_MARKDOWN_MINDMAP
+    )) {
+      if (leaf.view instanceof MarkdownMindMapView) {
+        void leaf.view.applySettingsUpdate({
+          rebuildData: options.rebuildMarkdownData,
+          expandMocSubtrees: options.expandMocSubtrees,
+        });
+      }
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_XMIND)) {
+      if (leaf.view instanceof XMindFileView) {
+        leaf.view.applySettingsUpdate();
+      }
+    }
   }
 
   getNotePreferences(filePath: string): NoteViewPreferences {
@@ -165,6 +187,28 @@ export default class MindMapStudioPlugin extends Plugin {
     const keys = Object.keys(map);
     if (keys.length > 200) {
       for (const oldKey of keys.slice(0, keys.length - 200)) {
+        delete map[oldKey];
+      }
+    }
+    await this.saveSettings();
+  }
+
+  getFileReadingState(filePath: string): FileReadingState | undefined {
+    return this.settings.readingStates[filePath];
+  }
+
+  async updateFileReadingState(
+    filePath: string,
+    updater: (prev?: FileReadingState) => FileReadingState
+  ): Promise<void> {
+    const map = this.settings.readingStates;
+    const nextState = updater(map[filePath]);
+    map[filePath] = nextState;
+
+    const entries = Object.entries(map);
+    if (entries.length > 100) {
+      entries.sort((a, b) => (a[1]?.updatedAt ?? 0) - (b[1]?.updatedAt ?? 0));
+      for (const [oldKey] of entries.slice(0, entries.length - 100)) {
         delete map[oldKey];
       }
     }

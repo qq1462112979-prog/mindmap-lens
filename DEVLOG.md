@@ -222,3 +222,102 @@
    - `scripts/sync-to-vault.mjs` 默认同步目标切换为 `test-vault/.obsidian/plugins/mindmap-lens/`（仍保留 `OBSIDIAN_PLUGIN_DIR` 环境变量覆盖）。
 2. **v0.2.0 版本定版与公开发布准备（`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`）**
    - 版本号升级至 `0.2.0`，在 `versions.json` 补全 `"0.2.0": "1.5.0"`，并在 `README.md` 补充 BRAT 与 Release 手动安装/更新指引。
+
+---
+
+## 2026-12-02 · A1：单文件阅读态记忆（折叠状态 + 视口缩放位置）
+
+### 本次完成内容
+1. **阅读态数据结构与路径签名工具（`src/types.ts`、`src/utils/readingState.ts`）**
+   - 新增 `ViewportState`、`SheetReadingState`、`FileReadingState` 类型并在 `settings.readingStates` 中持久化（按最近更新时间戳保留最多 100 个文件，单画布展开节点上限 2000 条防膨胀）。
+   - `.xmind` 采用稳定的原生 `topic.id`（`keyMode: "id"`）；`.md` / `.opml` / `.mm` 采用剥离行内格式的“标题路径签名 + 同名兄弟序号”映射（`keyMode: "path"`），同时兼容 Markdown 实时编辑导致的行号/ID 漂移。
+2. **画布视口读写与视图集成（`src/main.ts`、`src/views/CanvasRenderer.ts`、`src/views/MindMapView.ts`、`src/views/MarkdownMindMapView.ts`）**
+   - `CanvasRenderer` 新增 `getViewportState` / `setViewportState` 与 `onViewportChange` 回调；缩放、拖拽、键盘自动滚动与居中定位后 400ms 防抖保存，切换文件/切换画布/关闭视图前立即刷盘。
+   - `.xmind` 多画布同步记忆上次 `sheetIdx`；筛选、未完成待办过滤或分支聚焦等临时视图状态下不覆写完整展开集合。
+
+### 验证与同步结果
+- `npm test`：8/8 用例全部通过（新增 `readingState` 行号漂移恢复、同名兄弟消歧与视口校验测试）。
+- `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`（`main.js` 84672 bytes）。
+
+---
+
+## 2026-12-02 · A2：详情浮窗富文本与代码块/表格摘要增强
+
+### 本次完成内容
+1. **Markdown 备注结构保真（`src/parsers/markdown.ts`）**
+   - 保留引用行 `> ` 前缀（含 Obsidian Callout 语法）、表格行及备注内部空行分段（`pendingNoteBlank` 延迟插入 `\n\n`，避免末尾多出空行）。
+2. **详情浮窗原生 Markdown 渲染与生命周期管理（`src/views/CanvasRenderer.ts`、`src/views/MindMapView.ts`、`src/views/MarkdownMindMapView.ts`）**
+   - `CanvasRenderOptions` 透传 `app` 与 `sourcePath`，在 `.mms-inspector-notes` 中调用 Obsidian 原生 `MarkdownRenderer.render` 渲染代码块、表格、引用块、列表与行内样式；通过独立 `inspectorComponent` 在切换节点/重绘/销毁时统一 `unload()`，防止内存泄漏。
+   - 拦截浮窗内 `[[双链]]` 与外部链接点击并交由 `onOpenLink` 统一处理；拦截浮窗 `wheel` 与 `pointerdown` 事件冒泡，解决长备注滚动时误缩放画布的问题。
+3. **浮窗样式适配（`styles.css`）**
+   - 放宽浮窗可用宽高上限（`min(380px, calc(100% - 28px))` × `300px`），补充 `pre`/`code` 横向滚动、`table` 边框与紧凑内边距及 `blockquote` 样式。
+
+### 验证与同步结果
+- `npm test`：9/9 用例全部通过（新增引用/Callout、表格、段落空行与代码块备注保真测试）。
+- `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。
+
+---
+
+## 2026-12-02 · B1：`.xmind` 一键转存为库内 Markdown 笔记
+
+### 本次完成内容
+1. **纯函数 Markdown 导出器（`src/utils/markdownExporter.ts`）**
+   - 新增 `exportSheetToMarkdown`，按 `0..2` 级转 `#`/`##`/`###` 标题、`>=3` 级转两空格缩进列表输出，与 `parseMarkdownToSheet` `mixed` 模式对齐。
+   - 保留 `[[wikilink]]`、外部链接、`#tag` 标签、待办状态与节点备注（对备注中非代码块的 `#`/`-`/`---` 等结构性前缀自动转为 `> ` 引用块，防止回读拆节点）。
+2. **XMind / OPML / MM 视图集成（`src/views/MindMapView.ts`）**
+   - 工具栏新增 `转存MD` 按钮及菜单：「转存为新 Markdown 笔记」（同级目录自动去重命名并在新标签页打开，支持局部聚焦分支与筛选态转存）与「复制为 Markdown」。
+
+### 验证与同步结果
+- `npm test`：10/10 用例全部通过（新增 XMind → `exportSheetToMarkdown` → `parseMarkdownToSheet` 全树及聚焦子树往返一致性测试）。
+- `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。
+
+---
+
+## 2026-12-02 · C1：MOC 多笔记聚合导图
+
+### 本次完成内容
+1. **类型与纯函数管线适配（`src/types.ts`、`src/pipeline/transform.ts`）**
+   - `MindNode` 新增 `sourceFilePath?: string` 并在 `transformSheet` 深拷贝时保留；`NoteViewPreferences` 新增 `mocAggregate?: boolean`。
+2. **MOC 聚合纯函数引擎（`src/utils/mocAggregator.ts`）**
+   - 新增 `aggregateMocSheet`，扫描当前笔记节点中的 `[[双链]]`（支持 `#小节` 与 `|别名` 剥离），仅按一层深度拼接子笔记 `headings-only` 标题骨架（默认上限 20 篇、每篇最多 2 级骨架与 40 节点），内置 `visitedPaths` 防自引用与防环去重。
+3. **控制面板与视图集成（`src/views/ControlsBar.ts`、`src/views/MarkdownMindMapView.ts`、`src/views/MindMapView.ts`）**
+   - 控制面板新增「聚合双链 (MOC)」开关，头部徽标展示已聚合子笔记数；点击子笔记骨架节点可打开对应子笔记并高亮行号，同时通过 `suppressFollowPath` 避免触发 `file-open` 导致 MOC 视图误切走；使用 `rebuildSeq` 防止快速编辑异步竞态覆盖。
+
+### 验证与同步结果
+- `npm test`：11/11 用例全部通过（新增 MOC 一层骨架聚合、防自引用/重复与篇数上限测试）。
+- `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。
+
+---
+
+## 2026-12-02 · C1 增强：外部聚合节点视觉区分与 MOC 全局默认配置
+
+### 本次完成内容
+1. **MOC 全局默认开关与可配置上限（`src/types.ts`、`src/settings.ts`、`src/views/ControlsBar.ts`、`src/views/MarkdownMindMapView.ts`）**
+   - 设置页新增「MOC 多笔记聚合」分组：`defaultMocAggregate`（默认 `false`）、`mocMaxLinkedNotes`（5~50，默认 20）、`mocMaxSubDepth`（1~4，默认 2）、`mocMaxSubNodesPerNote`（10~100，默认 40）。
+   - `MarkdownMindMapView` 新增 `mocAggregateOverridden` 标记：未显式调整过 MOC 开关的笔记自动跟随全局默认值，手动勾选/取消后保留单篇偏好覆盖。
+2. **外部子笔记节点视觉区分（`src/utils/mocAggregator.ts`、`src/views/CanvasRenderer.ts`、`src/views/OutlineRenderer.ts`、`styles.css`）**
+   - 导图卡片中 `sourceFilePath` 节点增加虚线边框类 `.mms-node-external` 与来源标签 `.mms-meta-external`（`↗ 子笔记名`），详情浮窗及大纲视图同步展示来源标记。
+
+### 验证与同步结果
+- `npm test`：11/11 用例全部通过（新增 `formatExternalSourceName` 路径提取断言）。
+- `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。
+
+---
+
+## 2026-12-02 · C2：极简待办写回、待办样式与设置页排版重构（含 MOC 深度实时生效修复）
+
+### 本次完成内容
+1. **修复 MOC 深度等全局设置修改后不实时生效的问题（`src/main.ts`、`src/settings.ts`、`src/views/MarkdownMindMapView.ts`、`src/views/MindMapView.ts`）**
+   - 根因：设置页保存配置后未通知已打开的导图视图重建树，且扩大 `mocMaxSubDepth` 时原先叶子状态的 `sourceFilePath` 节点未被纳入 `expandedIds`。
+   - 修复：新增 `notifyViewsOfSettingsChange` / `applySettingsUpdate` 与 `expandExternalSubtrees`，调整 MOC 深度/篇数/节点数或默认开关后实时重建并展开新增外链子层级。
+2. **极简待办写回（`src/utils/todoToggle.ts`、`src/views/MarkdownMindMapView.ts`）**
+   - 新增纯函数 `toggleMarkdownTodoLine`，保留 `\r\n` / `\n` 换行风格，写前校验行号边界、任务语法、选中状态与标题一致性（复用 `extractInlineMeta` 与 `stripInlineMarkdown`）。
+   - `MarkdownMindMapView.toggleTodoForNode` 通过 `app.vault.process` 原子写回当前笔记并刷新导图，对 MOC 外部子笔记与只读格式保持禁用。
+3. **节点内待办渲染与 Markdown 正文视觉对齐（`src/views/todoCheckbox.ts`、`src/views/CanvasRenderer.ts`、`src/views/OutlineRenderer.ts`、`styles.css`）**
+   - 用 Obsidian 原生 `<input type="checkbox" class="task-list-item-checkbox mms-todo-checkbox">` 替代字符 `☐`/`☑`，已完成任务同步应用删除线与弱化文本样式（`.mms-todo-text.is-checked`），并防止复选框点击冒泡触发画布拖拽或跳转。
+4. **设置页（Option）结构化排版（`src/settings.ts`、`styles.css`）**
+   - 按「Markdown 解析与默认视图」「节点排版与卡片样式」「MOC 多笔记聚合」「外部文件格式扩展」四个 `.setHeading()` 分组整理，并为所有滑块补充实时数值胶囊（`.mms-setting-slider-val`）。
+
+### 验证与同步结果
+- `npm test`：12/12 用例全部通过（新增 `mocMaxSubDepth: 3` 断言与 `toggleMarkdownTodoLine` 完整校验测试）。
+- `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。

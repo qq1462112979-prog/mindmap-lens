@@ -1,7 +1,9 @@
 import { Notice } from "obsidian";
 import { MindNode } from "../types";
 import { stripInlineMarkdown } from "../utils/inlineMarkdown";
+import { formatExternalSourceName } from "../utils/mocAggregator";
 import { renderInlineMarkdown } from "./inlineRenderer";
+import { createTodoCheckbox } from "./todoCheckbox";
 
 export interface OutlineRenderOptions {
   rootTopic: MindNode;
@@ -12,6 +14,7 @@ export interface OutlineRenderOptions {
   onToggleExpand: (nodeId: string) => void;
   onSelectNode?: (node: MindNode) => void;
   onOpenLink?: (href: string, node: MindNode) => void;
+  onToggleTodo?: (node: MindNode) => void;
 }
 
 /**
@@ -28,6 +31,7 @@ export class OutlineRenderer {
       onToggleExpand,
       onSelectNode,
       onOpenLink,
+      onToggleTodo,
     } = options;
 
     const wrap = container.createDiv({ cls: "mms-outline-container" });
@@ -53,7 +57,11 @@ export class OutlineRenderer {
           .join(" "),
       });
 
-      const line = row.createDiv({ cls: "mms-outline-line" });
+      const line = row.createDiv({
+        cls: node.sourceFilePath
+          ? "mms-outline-line is-external"
+          : "mms-outline-line",
+      });
       if (centerOnNodeId && node.id === centerOnNodeId) {
         scrollTarget = line;
       }
@@ -70,15 +78,16 @@ export class OutlineRenderer {
         line.createSpan({ cls: "mms-outline-dot", text: "•" });
       }
 
-      if (typeof node.checked === "boolean") {
-        line.createSpan({
-          cls: `mms-todo-badge ${node.checked ? "is-checked" : ""}`,
-          text: node.checked ? "☑" : "☐",
-        });
+      const hasTodo = typeof node.checked === "boolean";
+      if (hasTodo) {
+        createTodoCheckbox(line, node, onToggleTodo);
       }
 
       const textSpan = line.createSpan({
-        cls: "mms-outline-text",
+        cls:
+          hasTodo && node.checked
+            ? "mms-outline-text mms-todo-text is-checked"
+            : "mms-outline-text",
       });
       renderInlineMarkdown(textSpan, node.title);
       textSpan.addEventListener("click", () => {
@@ -97,6 +106,14 @@ export class OutlineRenderer {
         line.createSpan({
           cls: "mms-outline-count",
           text: `${node.children.length}`,
+        });
+      }
+
+      if (node.sourceFilePath) {
+        line.createSpan({
+          cls: "mms-meta-tag mms-meta-external",
+          text: `↗ ${formatExternalSourceName(node.sourceFilePath)}`,
+          attr: { title: `来自外部笔记：${node.sourceFilePath}` },
         });
       }
 

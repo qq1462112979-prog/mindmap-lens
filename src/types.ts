@@ -13,6 +13,7 @@ export interface MindNode {
   href?: string;
   links?: MindLink[];
   sourceLine?: number;
+  sourceFilePath?: string;
   checked?: boolean;
   children: MindNode[];
 }
@@ -54,6 +55,26 @@ export interface NoteViewPreferences {
   maxDepth?: number | null;
   hideNotes?: boolean;
   onlyUncheckedTodo?: boolean;
+  mocAggregate?: boolean;
+}
+
+export interface ViewportState {
+  scale: number;
+  panX: number;
+  panY: number;
+}
+
+export interface SheetReadingState {
+  expandedKeys: string[];
+  keyMode: "id" | "path";
+  selectedKey?: string | null;
+  viewport?: ViewportState;
+}
+
+export interface FileReadingState {
+  sheetIdx?: number;
+  sheets: Record<string, SheetReadingState>;
+  updatedAt: number;
 }
 
 export interface MindMapStudioSettings {
@@ -69,7 +90,12 @@ export interface MindMapStudioSettings {
   colorTheme: ColorTheme;
   showNoteBadge: boolean;
   enableOpmlExtensions: boolean;
+  defaultMocAggregate: boolean;
+  mocMaxLinkedNotes: number;
+  mocMaxSubDepth: number;
+  mocMaxSubNodesPerNote: number;
   notePreferences: Record<string, NoteViewPreferences>;
+  readingStates: Record<string, FileReadingState>;
 }
 
 export const DEFAULT_SETTINGS: MindMapStudioSettings = {
@@ -85,5 +111,10 @@ export const DEFAULT_SETTINGS: MindMapStudioSettings = {
   colorTheme: "obsidian",
   showNoteBadge: false,
   enableOpmlExtensions: true,
+  defaultMocAggregate: false,
+  mocMaxLinkedNotes: 20,
+  mocMaxSubDepth: 2,
+  mocMaxSubNodesPerNote: 40,
   notePreferences: {},
+  readingStates: {},
 };

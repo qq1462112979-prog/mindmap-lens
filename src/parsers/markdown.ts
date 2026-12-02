@@ -35,7 +35,7 @@ function computeIndentWidth(rawIndent: string): number {
   return width;
 }
 
-function extractInlineMeta(rawText: string): {
+export function extractInlineMeta(rawText: string): {
   title: string;
   labels: string[];
   href?: string;
@@ -139,8 +139,10 @@ export function parseMarkdownToSheet(
   let headingStack: HeadingFrame[] = [];
   let listStack: ListFrame[] = [];
   let lastCreatedNode: MindNode | null = null;
+  let pendingNoteBlank = false;
   let inCodeFence = false;
   let codeFenceMarker = "";
+  let codeFenceIndent = "";
   let nodeSeq = 0;
 
   const nextId = (lineIdx: number): string => `md-L${lineIdx}-${nodeSeq++}`;
@@ -155,35 +157,55 @@ export function parseMarkdownToSheet(
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
 
-    // 围栏代码块处理：把代码块作为最近节点的备注
+    // 围栏代码块处理：把代码块作为最近节点的备注（剥离列表外层缩进以保持代码块内部缩进干净）
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
+      let fenceOutLine = trimmed;
       if (!inCodeFence) {
         inCodeFence = true;
         codeFenceMarker = fenceMatch[1][0];
+        codeFenceIndent = (rawLine.match(/^(\s*)/)?.[1] ?? "");
       } else if (trimmed.startsWith(codeFenceMarker.repeat(3))) {
         inCodeFence = false;
         codeFenceMarker = "";
+        codeFenceIndent = "";
+      } else {
+        fenceOutLine =
+          codeFenceIndent && rawLine.startsWith(codeFenceIndent)
+            ? rawLine.slice(codeFenceIndent.length)
+            : rawLine;
       }
       if (lastCreatedNode) {
+        const sep = pendingNoteBlank ? "\n\n" : "\n";
         lastCreatedNode.notes = lastCreatedNode.notes
-          ? `${lastCreatedNode.notes}\n${rawLine}`
-          : rawLine;
+          ? `${lastCreatedNode.notes}${sep}${fenceOutLine}`
+          : fenceOutLine;
+        pendingNoteBlank = false;
       }
       continue;
     }
 
     if (inCodeFence) {
       if (lastCreatedNode) {
+        const bodyLine =
+          codeFenceIndent && rawLine.startsWith(codeFenceIndent)
+            ? rawLine.slice(codeFenceIndent.length)
+            : rawLine;
         lastCreatedNode.notes = lastCreatedNode.notes
-          ? `${lastCreatedNode.notes}\n${rawLine}`
-          : rawLine;
+          ? `${lastCreatedNode.notes}\n${bodyLine}`
+          : bodyLine;
+      }
+      continue;
+    }
+
+    if (!trimmed) {
+      if (lastCreatedNode?.notes) {
+        pendingNoteBlank = true;
       }
       continue;
     }
 
     if (
-      !trimmed ||
       HR_RE.test(trimmed) ||
       HTML_COMMENT_RE.test(trimmed) ||
       IMAGE_EMBED_RE.test(trimmed)
@@ -218,6 +240,7 @@ export function parseMarkdownToSheet(
       headingStack.push({ level, node });
       listStack = [];
       lastCreatedNode = node;
+      pendingNoteBlank = false;
       continue;
     }
 
@@ -269,16 +292,19 @@ export function parseMarkdownToSheet(
       parent.children.push(node);
       listStack.push({ indent, node });
       lastCreatedNode = node;
+      pendingNoteBlank = false;
       continue;
     }
 
-    // 3. 普通正文 / 引用行：附加为当前节点备注
+    // 3. 普通正文 / 引用 / 表格行：保留原始 Markdown 结构供详情浮窗富文本渲染
     if (lastCreatedNode) {
-      const noteLine = trimmed.replace(/^>\s?/, "");
+      const noteLine = trimmed;
       if (noteLine) {
+        const sep = pendingNoteBlank ? "\n\n" : "\n";
         lastCreatedNode.notes = lastCreatedNode.notes
-          ? `${lastCreatedNode.notes}\n${noteLine}`
+          ? `${lastCreatedNode.notes}${sep}${noteLine}`
           : noteLine;
+        pendingNoteBlank = false;
       }
     }
   }

@@ -25,6 +25,7 @@ function cloneNode(
     href: node.href,
     links: node.links ? node.links.map((l) => ({ ...l })) : undefined,
     sourceLine: node.sourceLine,
+    sourceFilePath: node.sourceFilePath,
     checked: node.checked,
     children,
   };

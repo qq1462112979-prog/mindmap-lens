@@ -335,3 +335,13 @@
    - 新增 `MocAggregateOptions.splitMode`（默认 `"mixed"`，仅当当前视图显式切换为 `"headings-only"` 时保持纯标题抽取）。
    - 子笔记节点截断改为按层广度优先（BFS），优先保留各浅层同级分支，再向第 3、4 层分配预算。
 2. `tests/run-tests.mjs`：覆盖 `- ### ...` 与列表混排子笔记在 `maxSubDepth = 2 / 3 / 4` 及 `headings-only` 下的抽取断言。
+
+---
+
+## 2026-12-02 · v0.3.0 发版
+
+### 本次完成内容
+1. **版本号升级与文档同步（`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`）**
+   - 版本号由 `0.2.0` 升级至 `0.3.0`，更新 `versions.json` 兼容映射及 `README.md` 核心特性说明（补充阅读态记忆、详情浮窗富文本、XMind 一键转存 Markdown、MOC 多笔记聚合与待办单点写回）。
+2. **完整测试、生产构建与 GitHub Release 发布**
+   - 验证 `npm test`（12/12）、`npm run build` 与 `npm run sync` 全部通过后，创建 `0.3.0` 标签并发布 `MindMap Lens v0.3.0` Release（附带 `main.js`、`manifest.json`、`styles.css`）。

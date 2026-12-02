@@ -321,3 +321,17 @@
 ### 验证与同步结果
 - `npm test`：12/12 用例全部通过（新增 `mocMaxSubDepth: 3` 断言与 `toggleMarkdownTodoLine` 完整校验测试）。
 - `npm run build` 与 `npm run sync` 通过，已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。
+
+---
+
+## 2026-12-02 · 修复：MOC 子笔记深度 3/4 层在混合笔记下无法抽出的问题
+
+### 根因定位
+- 实际笔记（如 `汽车构成导图.md`、`关键尺寸背诵.md`）多采用 `mixed` 混合语法：`#`/`##` 标题下挂载 `- ### 小节` 与多层 `- 列表项`；而 `aggregateMocSheet` 内部此前写死 `mode: "headings-only"`，导致 2 级 `#` 标题以下的所有列表节点全部被跳过，设置 `mocMaxSubDepth` 为 3 或 4 仍只能看到前 2 层。
+- 此外，原深度优先（DFS）裁剪可能在首条分支过深时耗尽 `maxSubNodesPerNote`（40 个）预算，挤占后续同级分支。
+
+### 本次修复
+1. `src/utils/mocAggregator.ts`、`src/views/MarkdownMindMapView.ts`、`src/settings.ts`：
+   - 新增 `MocAggregateOptions.splitMode`（默认 `"mixed"`，仅当当前视图显式切换为 `"headings-only"` 时保持纯标题抽取）。
+   - 子笔记节点截断改为按层广度优先（BFS），优先保留各浅层同级分支，再向第 3、4 层分配预算。
+2. `tests/run-tests.mjs`：覆盖 `- ### ...` 与列表混排子笔记在 `maxSubDepth = 2 / 3 / 4` 及 `headings-only` 下的抽取断言。

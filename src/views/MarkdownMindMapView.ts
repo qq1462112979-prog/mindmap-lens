@@ -316,6 +316,8 @@ export class MarkdownMindMapView extends ItemView {
           maxLinkedNotes: s.mocMaxLinkedNotes,
           maxSubDepth: s.mocMaxSubDepth,
           maxSubNodesPerNote: s.mocMaxSubNodesPerNote,
+          splitMode:
+            this.splitMode === "headings-only" ? "headings-only" : "mixed",
         }
       );
       if (seq !== this.rebuildSeq || this.activeFile?.path !== expectedPath) {

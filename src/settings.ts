@@ -296,8 +296,8 @@ export class MindMapStudioSettingTab extends PluginSettingTab {
     });
 
     this.addSliderSetting(containerEl, {
-      name: "MOC 子笔记标题抽取深度",
-      desc: "从每篇链接子笔记中抽取的标题层级深度上限（修改后实时更新并展开对应层级）",
+      name: "MOC 子笔记抽取深度",
+      desc: "从每篇链接子笔记中抽取的节点层级深度上限（支持标题与列表结构，修改后实时更新）",
       min: 1,
       max: 4,
       step: 1,

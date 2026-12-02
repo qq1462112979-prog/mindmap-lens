@@ -1,5 +1,5 @@
 import { parseMarkdownToSheet } from "../parsers/markdown";
-import { MindNode, MindSheet } from "../types";
+import { MarkdownSplitMode, MindNode, MindSheet } from "../types";
 import { stripInlineMarkdown } from "./inlineMarkdown";
 
 export interface ResolvedMocNote {
@@ -17,6 +17,7 @@ export interface MocAggregateOptions {
   maxLinkedNotes?: number;
   maxSubDepth?: number;
   maxSubNodesPerNote?: number;
+  splitMode?: MarkdownSplitMode;
 }
 
 export interface MocAggregateResult {
@@ -78,11 +79,12 @@ function buildSubNoteSkeletonNodes(
   mocNoteIdx: number,
   nodeTitle: string,
   maxSubDepth: number,
-  maxSubNodesPerNote: number
+  maxSubNodesPerNote: number,
+  splitMode: MarkdownSplitMode
 ): MindNode[] {
   const subSheet = parseMarkdownToSheet(markdown, {
     title: noteTitle,
-    mode: "headings-only",
+    mode: splitMode,
   });
   const subRoot = subSheet.rootTopic;
   if (!subRoot) return [];
@@ -101,39 +103,50 @@ function buildSubNoteSkeletonNodes(
     }
   }
 
-  let count = 0;
-  const convert = (src: MindNode, relDepth: number): MindNode | null => {
-    if (relDepth > maxSubDepth || count >= maxSubNodesPerNote) return null;
-    count++;
-    const children: MindNode[] = [];
-    if (relDepth < maxSubDepth) {
-      for (const c of src.children) {
-        if (count >= maxSubNodesPerNote) break;
-        const cloned = convert(c, relDepth + 1);
-        if (cloned) children.push(cloned);
-      }
-    }
-    return {
-      id: `moc-${mocNoteIdx}-${src.id}`,
-      parentId: null,
-      depth: 0,
-      title: src.title,
-      labels: src.labels ? [...src.labels] : undefined,
-      href: src.href,
-      links: src.links ? src.links.map((l) => ({ ...l })) : undefined,
-      sourceLine: src.sourceLine,
-      sourceFilePath: notePath,
-      checked: src.checked,
-      children,
-    };
-  };
+  const makeNode = (src: MindNode): MindNode => ({
+    id: `moc-${mocNoteIdx}-${src.id}`,
+    parentId: null,
+    depth: 0,
+    title: src.title,
+    labels: src.labels ? [...src.labels] : undefined,
+    href: src.href,
+    links: src.links ? src.links.map((l) => ({ ...l })) : undefined,
+    sourceLine: src.sourceLine,
+    sourceFilePath: notePath,
+    checked: src.checked,
+    children: [],
+  });
 
+  // 按层广度优先（BFS）截取，确保浅层同级分支全部保留后再向下分配节点预算
   const result: MindNode[] = [];
+  const queue: Array<{ src: MindNode; out: MindNode; relDepth: number }> = [];
+  let count = 0;
+
   for (const n of entryNodes) {
     if (count >= maxSubNodesPerNote) break;
-    const converted = convert(n, 1);
-    if (converted) result.push(converted);
+    const out = makeNode(n);
+    result.push(out);
+    count++;
+    if (1 < maxSubDepth) {
+      queue.push({ src: n, out, relDepth: 1 });
+    }
   }
+
+  for (let head = 0; head < queue.length && count < maxSubNodesPerNote; head++) {
+    const item = queue[head];
+    const nextDepth = item.relDepth + 1;
+    if (nextDepth > maxSubDepth) continue;
+    for (const c of item.src.children) {
+      if (count >= maxSubNodesPerNote) break;
+      const childOut = makeNode(c);
+      item.out.children.push(childOut);
+      count++;
+      if (nextDepth < maxSubDepth) {
+        queue.push({ src: c, out: childOut, relDepth: nextDepth });
+      }
+    }
+  }
+
   return result;
 }
 
@@ -168,6 +181,7 @@ export async function aggregateMocSheet(
   const maxLinkedNotes = Math.max(1, options.maxLinkedNotes ?? 20);
   const maxSubDepth = Math.max(1, options.maxSubDepth ?? 2);
   const maxSubNodesPerNote = Math.max(5, options.maxSubNodesPerNote ?? 40);
+  const splitMode = options.splitMode ?? "mixed";
 
   const clonedRoot = cloneSubtree(baseSheet.rootTopic);
   const visitedPaths = new Set<string>([rootFilePath]);
@@ -201,7 +215,8 @@ export async function aggregateMocSheet(
         aggregatedNoteCount,
         node.title,
         maxSubDepth,
-        maxSubNodesPerNote
+        maxSubNodesPerNote,
+        splitMode
       );
 
       if (skeletonNodes.length > 0) {

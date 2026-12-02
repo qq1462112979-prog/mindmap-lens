@@ -543,7 +543,7 @@ test("aggregateMocSheet stitches 1-hop wikilink headings with cycle guard and no
       {
         path: "notes/SubA.md",
         title: "SubA",
-        markdown: "# SubA\n## 模块1\n### 细节1\n#### 过深标题\n- 正文列表不聚合\n## 模块2",
+        markdown: "# SubA\n## 模块1\n- ### 细节1\n  - 第4层列表\n## 模块2",
       },
     ],
     [
@@ -576,9 +576,10 @@ test("aggregateMocSheet stitches 1-hop wikilink headings with cycle guard and no
   assert.equal(subANode.children.length, 2);
   assert.equal(subANode.children[0].title, "模块1");
   assert.equal(subANode.children[0].sourceFilePath, "notes/SubA.md");
-  // maxSubDepth = 2：包含 模块1(1) -> 细节1(2)，不再包含 过深标题(3)
+  // maxSubDepth = 2：包含 模块1(1) -> 细节1(2)，不再包含 第4层列表(3)
   assert.equal(subANode.children[0].children.length, 1);
   assert.equal(subANode.children[0].children[0].title, "细节1");
+  assert.equal(subANode.children[0].children[0].children.length, 0);
 
   // SubB 含不同一级标题，保留 独立标题B -> 子节B，且不递归展开其内 [[SubA]]
   const subBNode = result.sheet.rootTopic.children[1];
@@ -598,7 +599,7 @@ test("aggregateMocSheet stitches 1-hop wikilink headings with cycle guard and no
   );
   assert.equal(limited.aggregatedNoteCount, 1);
 
-  // maxSubDepth = 3 时可抽到第 3 层标题
+  // maxSubDepth = 3 时可抽到混合列表 `- ### 细节1` 下的第 3 层节点 `- 第4层列表`
   const deeper = await aggregateMocSheet(
     baseSheet,
     "notes/SelfNote.md",
@@ -607,7 +608,19 @@ test("aggregateMocSheet stitches 1-hop wikilink headings with cycle guard and no
   );
   assert.equal(
     deeper.sheet.rootTopic.children[0].children[0].children[0].children[0].title,
-    "过深标题"
+    "第4层列表"
+  );
+
+  // headings-only 模式仅抽纯标题，忽略列表节点
+  const headingsOnly = await aggregateMocSheet(
+    baseSheet,
+    "notes/SelfNote.md",
+    async (target) => vaultNotes.get(target) ?? null,
+    { maxLinkedNotes: 20, maxSubDepth: 4, splitMode: "headings-only" }
+  );
+  assert.equal(
+    headingsOnly.sheet.rootTopic.children[0].children[0].children.length,
+    0
   );
 });
 

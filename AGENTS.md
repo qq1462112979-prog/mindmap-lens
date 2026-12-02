@@ -57,7 +57,7 @@ tests/
 
 ## 4. 构建与测试库同步流程
 
-- **测试库路径**：`e:\总布置笔记\.obsidian\plugins\mindmap-lens\`（可通过环境变量 `OBSIDIAN_PLUGIN_DIR` 覆盖）。
+- **测试库路径**：仓库内独立测试库 `test-vault/.obsidian/plugins/mindmap-lens/`（已加入 `.gitignore`，可通过环境变量 `OBSIDIAN_PLUGIN_DIR` 覆盖为其他 Vault 路径）。
 - **验证前强制流程**：每次修改源码或样式后、向用户交付验证前，必须依次执行：
   1. `npm run build`（执行 `tsc -noEmit -skipLibCheck` 类型检查 + `esbuild` 生产打包）；
   2. `npm run sync`（调用 `scripts/sync-to-vault.mjs` 同步 `main.js`、`manifest.json`、`styles.css`）；

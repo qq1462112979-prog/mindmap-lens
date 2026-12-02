@@ -4,4 +4,5 @@ main.js
 data.json
 .DS_Store
 *.log
+test-vault/
 

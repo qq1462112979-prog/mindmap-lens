@@ -211,3 +211,14 @@
 ### 验证与同步结果
 - `npm test`：7/7 用例全部通过。
 - `npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 通过，产物已同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-lens\`。
+
+---
+
+## 2026-12-02 · v0.2.0 发版与独立测试库 `test-vault` 隔离
+
+### 本次完成内容
+1. **仓库内独立测试库与同步隔离（`.gitignore`、`scripts/sync-to-vault.mjs`、`AGENTS.md`）**
+   - 在仓库根目录创建独立 Obsidian 测试库 `test-vault/` 并加入 `.gitignore`，放入脱敏/测试用 `.md`、`.xmind` 与 `.opml` 文档，避免日常开发构建污染个人主力笔记库。
+   - `scripts/sync-to-vault.mjs` 默认同步目标切换为 `test-vault/.obsidian/plugins/mindmap-lens/`（仍保留 `OBSIDIAN_PLUGIN_DIR` 环境变量覆盖）。
+2. **v0.2.0 版本定版与公开发布准备（`manifest.json`、`package.json`、`package-lock.json`、`versions.json`、`README.md`）**
+   - 版本号升级至 `0.2.0`，在 `versions.json` 补全 `"0.2.0": "1.5.0"`，并在 `README.md` 补充 BRAT 与 Release 手动安装/更新指引。

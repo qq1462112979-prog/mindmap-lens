@@ -2,8 +2,15 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-const DEFAULT_VAULT_PLUGIN_DIR =
-  "e:\\总布置笔记\\.obsidian\\plugins\\mindmap-lens";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_VAULT_PLUGIN_DIR = path.resolve(
+  __dirname,
+  "..",
+  "test-vault",
+  ".obsidian",
+  "plugins",
+  "mindmap-lens"
+);
 const ARTIFACTS = ["main.js", "manifest.json", "styles.css"];
 
 /**

@@ -152,6 +152,9 @@ const { MiniZipReader } = loadTsModule("./src/parsers/zip.ts");
 const { parseXMindBuffer } = loadTsModule("./src/parsers/xmind.ts");
 const { parseMarkdownToSheet } = loadTsModule("./src/parsers/markdown.ts");
 const { transformSheet } = loadTsModule("./src/pipeline/transform.ts");
+const { tokenizeInlineMarkdown, stripInlineMarkdown } = loadTsModule(
+  "./src/utils/inlineMarkdown.ts"
+);
 
 test("MiniZipReader reads STORED and DEFLATE entries", async () => {
   const ab = buildSimpleZip([
@@ -271,4 +274,53 @@ test("parseOpmlOrMmToSheet parses OPML and FreeMind XML", () => {
   const mmSheet = parseOpmlOrMmToSheet(mm, "Demo", "mm");
   assert.equal(mmSheet.topicCount, 2);
   assert.equal(mmSheet.rootTopic.children[0].href, "https://mm.test");
+});
+
+test("tokenizeInlineMarkdown and stripInlineMarkdown handle styles and edge cases", () => {
+  const segs = tokenizeInlineMarkdown(
+    "**加粗** 与 *斜体*、***粗斜体***、~~删除~~、==高亮==、`**原样代码**`"
+  );
+  assert.deepEqual(
+    segs.filter((s) => Object.keys(s.style).length > 0).map((s) => [s.text, s.style]),
+    [
+      ["加粗", { bold: true }],
+      ["斜体", { italic: true }],
+      ["粗斜体", { bold: true, italic: true }],
+      ["删除", { strike: true }],
+      ["高亮", { highlight: true }],
+      ["**原样代码**", { code: true }],
+    ]
+  );
+
+  // 嵌套斜体/加粗混合
+  const nested = tokenizeInlineMarkdown("**bold *italic*** 和 *a **b***");
+  assert.deepEqual(
+    nested.map((s) => [s.text, s.style]),
+    [
+      ["bold ", { bold: true }],
+      ["italic", { bold: true, italic: true }],
+      [" 和 ", {}],
+      ["a ", { italic: true }],
+      ["b", { italic: true, bold: true }],
+    ]
+  );
+
+  // 下划线词内保留、乘号不误判、Windows 路径保留、转义字符还原
+  assert.equal(stripInlineMarkdown("my_var_name 和 2 * 3 * 4"), "my_var_name 和 2 * 3 * 4");
+  assert.equal(stripInlineMarkdown("C:\\Users\\test\\file.md"), "C:\\Users\\test\\file.md");
+  assert.equal(stripInlineMarkdown("\\*转义\\* 与 **重点**内容"), "*转义* 与 重点内容");
+});
+
+test("transformSheet matches stripped plain text across inline Markdown markers", () => {
+  const md = [
+    "# 根",
+    "## 分支",
+    "- **重点**内容",
+    "- 普通项",
+  ].join("\n");
+  const sheet = parseMarkdownToSheet(md, { title: "Demo", mode: "mixed" });
+
+  const filtered = transformSheet(sheet, { searchQuery: "重点内容" });
+  assert.equal(filtered.topicCount, 3);
+  assert.equal(filtered.rootTopic.children[0].children[0].title, "**重点**内容");
 });

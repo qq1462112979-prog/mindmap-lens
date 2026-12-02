@@ -3,6 +3,7 @@ import type MindMapStudioPlugin from "../main";
 import { parseOpmlOrMmToSheet } from "../parsers/opml";
 import { parseXMindBuffer } from "../parsers/xmind";
 import { transformSheet } from "../pipeline/transform";
+import { stripInlineMarkdown } from "../utils/inlineMarkdown";
 import {
   ColorTheme,
   LayoutDirection,
@@ -239,7 +240,7 @@ export class XMindFileView extends FileView {
     }
     this.focusBannerEl.style.display = "flex";
     this.focusBannerEl.createSpan({
-      text: `正在聚焦分支：${this.displaySheet.rootTopic.title}`,
+      text: `正在聚焦分支：${stripInlineMarkdown(this.displaySheet.rootTopic.title)}`,
     });
     const resetBtn = this.focusBannerEl.createEl("button", {
       cls: "mms-btn",
@@ -550,6 +551,7 @@ export class XMindFileView extends FileView {
       for (const node of this.nodeMap.values()) {
         if (
           node.title.toLowerCase().includes(q) ||
+          stripInlineMarkdown(node.title).toLowerCase().includes(q) ||
           (node.notes && node.notes.toLowerCase().includes(q)) ||
           (node.labels && node.labels.some((lb) => lb.toLowerCase().includes(q)))
         ) {

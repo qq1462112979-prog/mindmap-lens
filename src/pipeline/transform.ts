@@ -1,4 +1,5 @@
 import { MindNode, MindSheet, TransformOptions } from "../types";
+import { stripInlineMarkdown } from "../utils/inlineMarkdown";
 
 function findNodeById(node: MindNode, targetId: string): MindNode | null {
   if (node.id === targetId) return node;
@@ -40,7 +41,9 @@ function matchesFilter(
   if (!queryLower) {
     return true;
   }
-  if (node.title.toLowerCase().includes(queryLower)) {
+  const titleLower = node.title.toLowerCase();
+  const plainTitleLower = stripInlineMarkdown(node.title).toLowerCase();
+  if (titleLower.includes(queryLower) || plainTitleLower.includes(queryLower)) {
     return true;
   }
   if (node.notes && node.notes.toLowerCase().includes(queryLower)) {

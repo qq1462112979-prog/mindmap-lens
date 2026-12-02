@@ -657,3 +657,58 @@
   border-color: var(--mms-theme-accent);
   box-shadow: 0 0 0 2px var(--mms-theme-accent-soft);
 }
+
+/* 节点与大纲行内 Markdown 富文本样式（保留 depth-0 / depth-1 层级预设字重） */
+.mms-node-title strong,
+.mms-outline-text strong,
+.mms-inspector-title strong {
+  font-weight: 700;
+}
+
+.mms-node-title em,
+.mms-outline-text em,
+.mms-inspector-title em {
+  font-style: italic;
+}
+
+.mms-node-title del,
+.mms-outline-text del,
+.mms-inspector-title del {
+  text-decoration: line-through;
+  opacity: 0.72;
+}
+
+.mms-node-title code,
+.mms-outline-text code,
+.mms-inspector-title code {
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+  padding: 0.08em 0.35em;
+  border-radius: 4px;
+  background-color: var(--code-background, rgba(128, 128, 128, 0.14));
+  color: var(--code-normal, inherit);
+}
+
+.mms-node-title mark,
+.mms-outline-text mark,
+.mms-inspector-title mark {
+  padding: 0.05em 0.25em;
+  border-radius: 3px;
+  background-color: var(--text-highlight-bg, rgba(255, 208, 0, 0.38));
+  color: inherit;
+}
+
+/* 根节点实心主题底色对比度保护 */
+.mms-node.depth-0 .mms-node-title code {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+.mms-node.depth-0 .mms-node-title mark {
+  background-color: rgba(255, 255, 255, 0.28);
+  color: inherit;
+}
+
+.mms-node.depth-0 .mms-node-title del {
+  opacity: 0.8;
+}

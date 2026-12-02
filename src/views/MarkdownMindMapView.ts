@@ -8,6 +8,7 @@ import {
 import type MindMapStudioPlugin from "../main";
 import { parseMarkdownToSheet } from "../parsers/markdown";
 import { transformSheet } from "../pipeline/transform";
+import { stripInlineMarkdown } from "../utils/inlineMarkdown";
 import {
   ColorTheme,
   LayoutDirection,
@@ -184,7 +185,7 @@ export class MarkdownMindMapView extends ItemView {
 
     const target = bestNode ?? root;
     this.focusNode(target.id);
-    new Notice(`已定位导图节点：${target.title}`);
+    new Notice(`已定位导图节点：${stripInlineMarkdown(target.title)}`);
   }
 
   private loadNotePreferences(filePath: string): void {
@@ -300,7 +301,7 @@ export class MarkdownMindMapView extends ItemView {
     }
     this.focusBannerEl.style.display = "flex";
     this.focusBannerEl.createSpan({
-      text: `正在聚焦分支：${this.displaySheet.rootTopic.title}`,
+      text: `正在聚焦分支：${stripInlineMarkdown(this.displaySheet.rootTopic.title)}`,
     });
     const resetBtn = this.focusBannerEl.createEl("button", {
       cls: "mms-btn",
@@ -739,6 +740,7 @@ export class MarkdownMindMapView extends ItemView {
       for (const node of this.nodeMap.values()) {
         if (
           node.title.toLowerCase().includes(q) ||
+          stripInlineMarkdown(node.title).toLowerCase().includes(q) ||
           (node.notes && node.notes.toLowerCase().includes(q)) ||
           (node.labels && node.labels.some((lb) => lb.toLowerCase().includes(q)))
         ) {

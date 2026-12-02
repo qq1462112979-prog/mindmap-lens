@@ -6,6 +6,13 @@ import {
   MindNode,
   NodeSpacing,
 } from "../types";
+import {
+  InlineSegment,
+  InlineStyle,
+  inlineStyleEquals,
+  tokenizeInlineMarkdown,
+} from "../utils/inlineMarkdown";
+import { renderInlineMarkdown } from "./inlineRenderer";
 
 export interface NodeSize {
   w: number;
@@ -225,7 +232,8 @@ export class CanvasRenderer {
           text: node.checked ? "☑ " : "☐ ",
         });
       }
-      titleRow.createSpan({ text: node.title });
+      const titleTextEl = titleRow.createSpan();
+      renderInlineMarkdown(titleTextEl, node.title);
 
       const showNoteTag = Boolean(showNoteBadge && node.notes);
       if (showNoteTag || node.href || labels.length > 0) {
@@ -590,32 +598,46 @@ export class CanvasRenderer {
         const fontFamily = tcs?.fontFamily || "sans-serif";
         const radius = item.node.depth === 0 ? 10 : 8;
 
-        const prefix =
-          typeof item.node.checked === "boolean"
-            ? item.node.checked
-              ? "☑ "
-              : "☐ "
-            : "";
-        const fullText = prefix + item.node.title;
+        const segments: InlineSegment[] = [];
+        if (typeof item.node.checked === "boolean") {
+          segments.push({
+            text: item.node.checked ? "☑ " : "☐ ",
+            style: {},
+          });
+        }
+        segments.push(...tokenizeInlineMarkdown(item.node.title));
         const maxTextW = Math.max(40, item.w - 26);
 
-        const lines = wrapTextLines(
-          fullText,
+        const lines = wrapStyledLines(
+          segments,
           maxTextW,
           measureCtx,
-          `${fontWeight} ${fontSizePx}px ${fontFamily}`
+          fontSizePx,
+          fontWeight,
+          fontFamily
         );
         const lineHeight = fontSizePx * 1.45;
         const totalTextH = lines.length * lineHeight;
         const startY =
           item.y + Math.max(10, (item.h - totalTextH) / 2) + fontSizePx * 0.9;
 
-        const tspans = lines
-          .map(
-            (line, i) =>
-              `<tspan x="${item.x + 12}" y="${(startY + i * lineHeight).toFixed(1)}">${escapeXml(line)}</tspan>`
-          )
-          .join("");
+        const textElements = lines
+          .map((lineSegs, i) => {
+            const y = (startY + i * lineHeight).toFixed(1);
+            const tspans = lineSegs
+              .map((seg) => {
+                const attrs: string[] = [];
+                if (seg.style.bold) attrs.push(`font-weight="700"`);
+                if (seg.style.italic) attrs.push(`font-style="italic"`);
+                if (seg.style.strike) attrs.push(`text-decoration="line-through"`);
+                if (seg.style.code) attrs.push(`font-family="monospace"`);
+                const attrStr = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
+                return `<tspan${attrStr}>${escapeXml(seg.text)}</tspan>`;
+              })
+              .join("");
+            return `<text x="${item.x + 12}" y="${y}" font-family="${escapeXml(fontFamily)}" font-size="${fontSizePx}" font-weight="${escapeXml(fontWeight)}" fill="${escapeXml(textColor)}">${tspans}</text>`;
+          })
+          .join("\n  ");
 
         const leftAccent =
           item.node.depth === 1 || item.node.depth === 2
@@ -625,7 +647,7 @@ export class CanvasRenderer {
         return `<g>
   <rect x="${item.x}" y="${item.y}" width="${item.w}" height="${item.h}" rx="${radius}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1" />
   ${leftAccent}
-  <text font-family="${escapeXml(fontFamily)}" font-size="${fontSizePx}" font-weight="${escapeXml(fontWeight)}" fill="${escapeXml(textColor)}">${tspans}</text>
+  ${textElements}
 </g>`;
       })
       .join("\n");
@@ -1019,7 +1041,8 @@ export class CanvasRenderer {
 
     const panel = viewport.createDiv({ cls: "mms-inspector" });
     const header = panel.createDiv({ cls: "mms-inspector-header" });
-    header.createSpan({ cls: "mms-inspector-title", text: node.title });
+    const inspectorTitleEl = header.createSpan({ cls: "mms-inspector-title" });
+    renderInlineMarkdown(inspectorTitleEl, node.title);
 
     const btnGroup = header.createDiv({ cls: "mms-toolbar-group" });
     if (onFocusSubtree && node.children.length > 0) {
@@ -1087,25 +1110,48 @@ function sanitizeFilename(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "mindmap";
 }
 
-function wrapTextLines(
-  text: string,
+function wrapStyledLines(
+  segments: InlineSegment[],
   maxWidth: number,
   ctx: CanvasRenderingContext2D | null,
-  font: string
-): string[] {
-  if (!ctx) return [text];
-  ctx.font = font;
-  const lines: string[] = [];
-  let current = "";
-  for (const ch of text) {
-    const test = current + ch;
-    if (ctx.measureText(test).width > maxWidth && current.length > 0) {
-      lines.push(current);
-      current = ch;
+  fontSizePx: number,
+  baseFontWeight: string,
+  fontFamily: string
+): InlineSegment[][] {
+  if (segments.length === 0) return [[{ text: "", style: {} }]];
+  if (!ctx) return [segments];
+
+  const lines: InlineSegment[][] = [];
+  let currentLine: InlineSegment[] = [];
+  let currentWidth = 0;
+
+  const appendChar = (ch: string, style: InlineStyle, chWidth: number) => {
+    const last = currentLine[currentLine.length - 1];
+    if (last && inlineStyleEquals(last.style, style)) {
+      last.text += ch;
     } else {
-      current = test;
+      currentLine.push({ text: ch, style });
+    }
+    currentWidth += chWidth;
+  };
+
+  for (const seg of segments) {
+    const segWeight = seg.style.bold ? "700" : baseFontWeight;
+    const segItalic = seg.style.italic ? "italic " : "";
+    const segFamily = seg.style.code ? "monospace" : fontFamily;
+    ctx.font = `${segItalic}${segWeight} ${fontSizePx}px ${segFamily}`;
+
+    for (const ch of seg.text) {
+      const chW = ctx.measureText(ch).width;
+      if (currentWidth + chW > maxWidth && currentLine.length > 0) {
+        lines.push(currentLine);
+        currentLine = [];
+        currentWidth = 0;
+      }
+      appendChar(ch, seg.style, chW);
     }
   }
-  if (current) lines.push(current);
-  return lines.length > 0 ? lines : [text];
+
+  if (currentLine.length > 0) lines.push(currentLine);
+  return lines.length > 0 ? lines : [segments];
 }

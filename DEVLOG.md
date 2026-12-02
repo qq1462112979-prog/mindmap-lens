@@ -192,3 +192,22 @@
 - 原名 `mindmap-studio` 在 GitHub 已有同名及相近命名仓库，为避免公开冲突，彻底更名为 **MindMap Lens**（`mindmap-lens`）。
 - 同步更新 [manifest.json](file:///f:/CustomTools/mindmap-studio/manifest.json)、[package.json](file:///f:/CustomTools/mindmap-studio/package.json)、[package-lock.json](file:///f:/CustomTools/mindmap-studio/package-lock.json)、视图类型 ID（`mindmap-lens-xmind` / `mindmap-lens-markdown`）、设置页与日志文案、[sync-to-vault.mjs](file:///f:/CustomTools/mindmap-studio/scripts/sync-to-vault.mjs)、[README.md](file:///f:/CustomTools/mindmap-studio/README.md) 及 [AGENTS.md](file:///f:/CustomTools/mindmap-studio/AGENTS.md)。
 - 内部 CSS 类名前缀保持 `mms-` 不变，避免大规模选择器改动引入样式回归；测试库同步迁徙 `data.json` 与 `community-plugins.json` 启用项至 `mindmap-lens`。
+
+---
+
+## 2026-12-02 · 节点与大纲行内 Markdown 富文本渲染
+
+### 本次完成内容
+1. **同步行内 Markdown 解析与渲染（`src/utils/inlineMarkdown.ts`、`src/views/inlineRenderer.ts`）**
+   - 实现零异步、无 DOM 依赖的 `tokenizeInlineMarkdown` 与 `stripInlineMarkdown`，支持 `**加粗**`/`__加粗__`、`*斜体*`/`_斜体_`、`***粗斜体***`、`~~删除线~~`、`` `行内代码` ``、`==高亮==` 及标点转义，兼容下划线词内保留（如 `my_var_name`）、乘号表达式与 Windows 路径。
+   - 新增 `renderInlineMarkdown` 同步构建语义标签 DOM（`<strong>`/`<em>`/`<del>`/`<code>`/`<mark>`），确保在 `CanvasRenderer` 批量读取 `getBoundingClientRect()` 前已完成排版尺寸生效，不破坏零遮挡布局。
+2. **渲染、搜索与导出全链路适配（`CanvasRenderer.ts`、`OutlineRenderer.ts`、`transform.ts`、`MarkdownMindMapView.ts`、`MindMapView.ts`）**
+   - 导图节点卡片、右下角详情浮窗标题与大纲视图同步渲染行内富文本；大纲复制、定位提示与聚焦横幅剥离格式符号显示可读纯文本。
+   - 搜索与关键词筛选管线同时匹配原文及剥离格式符号后的纯文本（例如搜索 `"重点内容"` 可命中 `**重点**内容`）。
+   - SVG/PNG 导出改用 `wrapStyledLines` 与分段 `<tspan>`，保留粗体、斜体、删除线与等宽代码字体且不残留 `**` 源码字符。
+3. **样式与对比度适配（`styles.css`）**
+   - 保留 `depth-0`（`700`）与 `depth-1`（`600`）既有层级字重预设，在 `depth >= 2` 体现局部加粗差异，同时在全部层级体现斜体、删除线、行内代码与高亮样式，并为 `depth-0` 实心主题底色覆写 `code`/`mark` 半透明对比底色。
+
+### 验证与同步结果
+- `npm test`：7/7 用例全部通过。
+- `npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 通过，产物已同步至 `e:\总布置笔记\.obsidian\plugins\mindmap-lens\`。

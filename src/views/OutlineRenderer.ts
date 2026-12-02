@@ -1,5 +1,7 @@
 import { Notice } from "obsidian";
 import { MindNode } from "../types";
+import { stripInlineMarkdown } from "../utils/inlineMarkdown";
+import { renderInlineMarkdown } from "./inlineRenderer";
 
 export interface OutlineRenderOptions {
   rootTopic: MindNode;
@@ -77,15 +79,15 @@ export class OutlineRenderer {
 
       const textSpan = line.createSpan({
         cls: "mms-outline-text",
-        text: node.title,
       });
+      renderInlineMarkdown(textSpan, node.title);
       textSpan.addEventListener("click", () => {
         if (onSelectNode) {
           onSelectNode(node);
           return;
         }
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(node.title).then(() => {
+          navigator.clipboard.writeText(stripInlineMarkdown(node.title)).then(() => {
             new Notice("已复制节点文本");
           });
         }

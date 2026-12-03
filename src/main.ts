@@ -82,6 +82,7 @@ export default class MindMapStudioPlugin extends Plugin {
     const { workspace } = this.app;
     let leaf: WorkspaceLeaf | null =
       workspace.getLeavesOfType(VIEW_TYPE_MARKDOWN_MINDMAP)[0] ?? null;
+    const isNewLeaf = !leaf;
 
     if (!leaf) {
       leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf("split");
@@ -101,7 +102,9 @@ export default class MindMapStudioPlugin extends Plugin {
         activeFile.extension === "md" &&
         leaf.view instanceof MarkdownMindMapView
       ) {
-        await leaf.view.bindFile(activeFile);
+        if (!isNewLeaf || !leaf.view.isBoundTo(activeFile)) {
+          await leaf.view.bindFile(activeFile);
+        }
         return leaf.view;
       }
       if (leaf.view instanceof MarkdownMindMapView) {
@@ -119,6 +122,7 @@ export default class MindMapStudioPlugin extends Plugin {
     const { workspace } = this.app;
     let leaf: WorkspaceLeaf | null =
       workspace.getLeavesOfType(VIEW_TYPE_MARKDOWN_MINDMAP)[0] ?? null;
+    const isNewLeaf = !leaf;
 
     if (!leaf) {
       leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf("split");
@@ -133,7 +137,9 @@ export default class MindMapStudioPlugin extends Plugin {
     if (!leaf || !(leaf.view instanceof MarkdownMindMapView)) return;
     workspace.revealLeaf(leaf);
     if (mdView.file && mdView.file.extension === "md") {
-      await leaf.view.bindFile(mdView.file);
+      if (!isNewLeaf || !leaf.view.isBoundTo(mdView.file)) {
+        await leaf.view.bindFile(mdView.file);
+      }
     }
     leaf.view.locateBySourceLine(line);
   }

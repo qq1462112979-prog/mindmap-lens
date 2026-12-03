@@ -156,6 +156,10 @@ export class MarkdownMindMapView extends ItemView {
     this.contentEl.empty();
   }
 
+  isBoundTo(file: TFile): boolean {
+    return this.activeFile?.path === file.path && this.rawSheet !== null;
+  }
+
   async bindFile(file: TFile, forceReapplyPrefs = true): Promise<void> {
     if (file.extension !== "md") return;
     const isNewFile = !this.activeFile || this.activeFile.path !== file.path;

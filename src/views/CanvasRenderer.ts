@@ -113,6 +113,8 @@ export class CanvasRenderer {
   private lastItemMap = new Map<string, LayoutItem>();
   private applyTransformFn: (() => void) | null = null;
   private inspectorComponent: Component | null = null;
+  private pendingResizeObserver: ResizeObserver | null = null;
+  private pendingRelayoutFrame: number | null = null;
 
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
   private readonly onPointerUpBound: () => void;
@@ -129,6 +131,7 @@ export class CanvasRenderer {
   destroy(): void {
     window.removeEventListener("pointermove", this.onPointerMoveBound);
     window.removeEventListener("pointerup", this.onPointerUpBound);
+    this.clearPendingRelayout();
     this.clearInspector(this.lastViewport);
     this.lastLayout = null;
     this.lastViewport = null;
@@ -137,6 +140,61 @@ export class CanvasRenderer {
     this.lastDomMap.clear();
     this.lastItemMap.clear();
     this.applyTransformFn = null;
+  }
+
+  private clearPendingRelayout(): void {
+    if (this.pendingResizeObserver) {
+      this.pendingResizeObserver.disconnect();
+      this.pendingResizeObserver = null;
+    }
+    if (this.pendingRelayoutFrame !== null) {
+      cancelAnimationFrame(this.pendingRelayoutFrame);
+      this.pendingRelayoutFrame = null;
+    }
+  }
+
+  /**
+   * 当画布在隐藏态/零尺寸容器下触发渲染时，延迟到容器首次获得有效尺寸后重算布局与连线，
+   * 避免 getBoundingClientRect() 返回 0×0 退化为 64×32 导致连线错位穿出根节点上下边框。
+   */
+  private scheduleRelayoutOnVisible(
+    container: HTMLElement,
+    viewport: HTMLElement,
+    options: CanvasRenderOptions,
+    retryDepth: number
+  ): void {
+    this.clearPendingRelayout();
+
+    const triggerRelayout = () => {
+      if (!container.isConnected || !viewport.isConnected) return;
+      const rect = viewport.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      this.clearPendingRelayout();
+      container.empty();
+      this.renderInternal(container, options, retryDepth + 1);
+    };
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+            triggerRelayout();
+            return;
+          }
+        }
+      });
+      observer.observe(viewport);
+      this.pendingResizeObserver = observer;
+    }
+
+    // 若视口已具备尺寸但节点在当前帧尚未完成排版，补充下一帧重试（限制最大次数防死循环）
+    const currentRect = viewport.getBoundingClientRect();
+    if (currentRect.width > 0 && currentRect.height > 0 && retryDepth < 2) {
+      this.pendingRelayoutFrame = requestAnimationFrame(() => {
+        this.pendingRelayoutFrame = null;
+        triggerRelayout();
+      });
+    }
   }
 
   private clearInspector(viewport?: HTMLElement | null): void {
@@ -200,6 +258,14 @@ export class CanvasRenderer {
   }
 
   render(container: HTMLElement, options: CanvasRenderOptions): void {
+    this.renderInternal(container, options, 0);
+  }
+
+  private renderInternal(
+    container: HTMLElement,
+    options: CanvasRenderOptions,
+    retryDepth: number
+  ): void {
     const {
       rootTopic,
       expandedIds,
@@ -224,6 +290,7 @@ export class CanvasRenderer {
       onToggleTodo,
     } = options;
 
+    this.clearPendingRelayout();
     this.clearInspector(this.lastViewport);
     this.lastOptions = options;
     this.lastDomMap.clear();
@@ -231,6 +298,22 @@ export class CanvasRenderer {
 
     const viewport = container.createDiv({ cls: "mms-canvas-viewport" });
     viewport.tabIndex = 0;
+
+    // 隐藏态/未布局容器（如折叠边栏、后台标签页）下 getBoundingClientRect() 会返回 0×0，
+    // 延迟至容器首次具备有效尺寸后再创建节点与排版，防止连线错位穿出根节点上下边框。
+    const viewportRect = viewport.getBoundingClientRect();
+    if (
+      !container.isConnected ||
+      viewportRect.width <= 0 ||
+      viewportRect.height <= 0
+    ) {
+      this.lastLayout = null;
+      this.lastViewport = viewport;
+      this.lastStage = null;
+      this.applyTransformFn = null;
+      this.scheduleRelayoutOnVisible(container, viewport, options, retryDepth);
+      return;
+    }
 
     const stage = viewport.createDiv({ cls: "mms-canvas-stage" });
     stage.dataset.mmsTheme = colorTheme;
@@ -376,12 +459,25 @@ export class CanvasRenderer {
 
     // 2. 单次批量读取所有可见节点的真实渲染尺寸（精确浮点向上取整，防止二次折行）
     const sizeMap = new Map<string, NodeSize>();
+    let hasZeroMeasurement = false;
     for (const entry of domEntries) {
       const rect = entry.el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        hasZeroMeasurement = true;
+      }
       sizeMap.set(entry.node.id, {
         w: Math.max(Math.ceil(rect.width), 64),
         h: Math.max(Math.ceil(rect.height), 32),
       });
+    }
+
+    if (hasZeroMeasurement && retryDepth < 2) {
+      this.lastLayout = null;
+      this.lastViewport = viewport;
+      this.lastStage = null;
+      this.applyTransformFn = null;
+      this.scheduleRelayoutOnVisible(container, viewport, options, retryDepth);
+      return;
     }
 
     // 3. 基于真实尺寸计算树形布局

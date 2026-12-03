@@ -345,3 +345,19 @@
    - 版本号由 `0.2.0` 升级至 `0.3.0`，更新 `versions.json` 兼容映射及 `README.md` 核心特性说明（补充阅读态记忆、详情浮窗富文本、XMind 一键转存 Markdown、MOC 多笔记聚合与待办单点写回）。
 2. **完整测试、生产构建与 GitHub Release 发布**
    - 验证 `npm test`（12/12）、`npm run build` 与 `npm run sync` 全部通过后，创建 `0.3.0` 标签并发布 `MindMap Lens v0.3.0` Release（附带 `main.js`、`manifest.json`、`styles.css`）。
+
+---
+
+## 2026-12-03 · 修复：初次打开导图时连线穿出根节点上下边框的问题
+
+### 根因定位
+- 当导图视图在隐藏态/未布局容器（如折叠的右侧边栏、后台打开的标签页或启动恢复的非激活页签）下执行首次 `render()` 时，`getBoundingClientRect()` 返回 `0×0`，导致所有节点被回退为 `64×32` 兜底尺寸；默认 `hGap = 64` 下连线起止横坐标 `x + 64` 与 `x + 128` 均落在 `depth-0`（`min-width: 140px`）根节点框内部，容器显现后连线即被实心根节点遮挡并从顶部/底部边框穿出。
+
+### 本次修复
+1. **隐藏态延迟测量与可见重排（[CanvasRenderer.ts](file:///f:/CustomTools/mindmap-lens/src/views/CanvasRenderer.ts)）**：
+   - 在 `renderInternal` 中检测容器连通性、视口尺寸及节点测量尺寸，若仍处于 `0×0` 隐藏态则挂起 `ResizeObserver`（并在已具备视口尺寸但单帧未排版时提供最多 2 帧 `requestAnimationFrame` 补偿），待首次具备有效宽高后再清空重排与绘制连线；在 `destroy()` 与下次 `render()` 时统一清理观察器与帧回调。
+2. **激活绑定去重（[MarkdownMindMapView.ts](file:///f:/CustomTools/mindmap-lens/src/views/MarkdownMindMapView.ts)、[main.ts](file:///f:/CustomTools/mindmap-lens/src/main.ts)）**：
+   - 新增 `isBoundTo`，避免新建右侧边栏视图并在 `setViewState` 触发 `onOpen()` 已绑定同一笔记后再次重复解析。
+
+### 验证与同步
+- `npm test`（12/12）、`npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 通过，产物已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。

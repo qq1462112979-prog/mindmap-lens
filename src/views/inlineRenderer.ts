@@ -43,3 +43,4 @@ export function renderInlineMarkdown(container: HTMLElement, text: string): void
     container.appendChild(createStyledNode(seg.text, seg.style));
   }
 }
+

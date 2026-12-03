@@ -1,7 +1,7 @@
 {
   "id": "mindmap-lens",
   "name": "MindMap Lens",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "minAppVersion": "1.5.0",
   "description": "Lightweight, 100% local offline XMind viewer and real-time Markdown mind map preview.",
   "author": "qq1462112979-prog",

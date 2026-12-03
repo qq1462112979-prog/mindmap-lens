@@ -361,3 +361,13 @@
 
 ### 验证与同步
 - `npm test`（12/12）、`npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 通过，产物已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`。
+
+---
+
+## 2026-12-03 · v0.3.1 发版
+
+### 本次完成内容
+1. **版本号升级与映射更新（`manifest.json`、`package.json`、`package-lock.json`、`versions.json`）**
+   - 版本号由 `0.3.0` 升级至 `0.3.1`，补充 `versions.json` 兼容映射。
+2. **完整测试、生产构建与 GitHub Release 发布**
+   - 验证 `npm test`（12/12）、`npm run build` 与 `npm run sync` 全部通过后，创建 `0.3.1` 标签并发布 `MindMap Lens v0.3.1` Release（附带 `main.js`、`manifest.json`、`styles.css`）。

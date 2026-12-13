@@ -26,7 +26,7 @@ import {
 } from "../types";
 import { CanvasRenderer } from "./CanvasRenderer";
 import { renderControlsBar } from "./ControlsBar";
-import { highlightEditorLine } from "./editorHighlight";
+import { highlightEditorLine, highlightPreviewLine } from "./editorHighlight";
 import { openMindNodeLink } from "./linkOpener";
 import { OutlineRenderer } from "./OutlineRenderer";
 
@@ -949,14 +949,20 @@ export class MarkdownMindMapView extends ItemView {
 
     if (!targetLeaf) {
       targetLeaf = this.app.workspace.getLeaf("tab");
-      await targetLeaf.openFile(targetFile);
+      await targetLeaf.openFile(targetFile, { eState: { line } });
     } else {
       this.app.workspace.setActiveLeaf(targetLeaf, { focus: false });
     }
 
     const view = targetLeaf.view;
-    if (view instanceof MarkdownView && view.editor) {
-      highlightEditorLine(view, line);
+    if (view instanceof MarkdownView) {
+      if (view.getMode() === "preview") {
+        highlightPreviewLine(view, line);
+      } else if (view.editor) {
+        highlightEditorLine(view, line);
+      } else {
+        new Notice(`已定位到 ${targetFile.basename} 第 ${line + 1} 行`);
+      }
     } else {
       new Notice(`已定位到 ${targetFile.basename} 第 ${line + 1} 行`);
     }

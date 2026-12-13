@@ -721,8 +721,9 @@
   text-align: center;
 }
 
-/* Markdown 编辑器跳转行闪烁高亮 */
-.cm-line.mms-editor-line-highlight {
+/* Markdown 编辑器与阅读视图跳转行闪烁高亮 */
+.cm-line.mms-editor-line-highlight,
+.mms-preview-line-highlight {
   background-color: rgba(255, 193, 7, 0.28) !important;
   box-shadow: inset 3px 0 0 0 var(--interactive-accent);
   border-radius: 3px;

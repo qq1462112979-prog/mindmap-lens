@@ -527,7 +527,7 @@ test("aggregateMocSheet stitches 1-hop wikilink headings with cycle guard and no
 
   const mocMd = [
     "# 架构总览MOC",
-    "- [[SubA#小节]]",
+    "- [[SubA]]",
     "- [[SubB]]",
     "- [[SelfNote]]",
     "- [[SubA]]",
@@ -622,6 +622,121 @@ test("aggregateMocSheet stitches 1-hop wikilink headings with cycle guard and no
     headingsOnly.sheet.rootTopic.children[0].children[0].children.length,
     0
   );
+});
+
+test("aggregateMocSheet anchors [[note#heading]] and nested [[note#parent#child]] to matched heading subtree", async () => {
+  const { parseMarkdownToSheet } = loadTsModule("./src/parsers/markdown.ts");
+  const { aggregateMocSheet } = loadTsModule("./src/utils/mocAggregator.ts");
+
+  const mocMd = [
+    "# 专题聚合",
+    "- [[DesignDoc#数据流]]",
+    "- [[DesignDoc#模块B#概述|模块B概览]]",
+    "- 核心参考：[[DesignDoc#安全策略]]",
+    "- 汇总对比 [[DesignDoc#数据流]] 与 [[DesignDoc#安全策略]]",
+    "- [[DesignDoc#不存在的标题]]",
+    "- [[#本页标题]]",
+    "## 本页标题",
+  ].join("\n");
+
+  const baseSheet = parseMarkdownToSheet(mocMd, {
+    title: "专题聚合",
+    mode: "mixed",
+  });
+
+  const designMarkdown = [
+    "# 系统架构总览",
+    "## 背景",
+    "- 概述",
+    "## 模块A",
+    "### 概述",
+    "- 模块A细节",
+    "## 模块B",
+    "### 概述",
+    "- 模块B细节",
+    "## **数据流** #core",
+    "### 采集层",
+    "- 日志上报",
+    "### 存储层",
+    "## 安全策略",
+    "### 鉴权机制",
+  ].join("\n");
+
+  let resolveCalls = 0;
+  const result = await aggregateMocSheet(
+    baseSheet,
+    "notes/MOC.md",
+    async (target) => {
+      resolveCalls++;
+      if (target === "DesignDoc") {
+        return {
+          path: "notes/DesignDoc.md",
+          title: "DesignDoc",
+          markdown: designMarkdown,
+        };
+      }
+      return null;
+    },
+    { maxLinkedNotes: 20, maxSubDepth: 2 }
+  );
+
+  // 同一文件多个 #标题 复用一次解析，且按去重文件篇数统计为 1 篇
+  assert.equal(resolveCalls, 1);
+  assert.equal(result.aggregatedNoteCount, 1);
+
+  const rootChildren = result.sheet.rootTopic.children;
+
+  // 1. 单链接纯锚点节点 `- [[DesignDoc#数据流]]`：智能去重，直接展开 #数据流 的下级，不包含大标题 `# 系统架构总览`
+  const dataFlowNode = rootChildren[0];
+  assert.equal(dataFlowNode.children.length, 2);
+  assert.equal(dataFlowNode.children[0].title, "采集层");
+  assert.equal(dataFlowNode.children[0].children[0].title, "日志上报");
+  assert.equal(dataFlowNode.children[1].title, "存储层");
+  assert.equal(dataFlowNode.children[0].sourceFilePath, "notes/DesignDoc.md");
+
+  // 2. 多级路径消歧 `[[DesignDoc#模块B#概述|模块B概览]]`：精准命中模块B下的概述，不误匹配列表项 `- 概述` 或模块A
+  const moduleBNode = rootChildren[1];
+  assert.equal(moduleBNode.children.length, 1);
+  assert.equal(moduleBNode.children[0].title, "模块B细节");
+
+  // 3. 自定义上下文描述父节点 `- 核心参考：[[DesignDoc#安全策略]]`：保留 `#安全策略` 自身作为第一级入口
+  const securityContextNode = rootChildren[2];
+  assert.equal(securityContextNode.children.length, 1);
+  assert.equal(securityContextNode.children[0].title, "安全策略");
+  assert.equal(securityContextNode.children[0].children[0].title, "鉴权机制");
+
+  // 4. 已在前面聚合过的 `#数据流` 与 `#安全策略` 在后续节点中正确去重，不重复拼接
+  const dupMultiNode = rootChildren[3];
+  assert.equal(dupMultiNode.children.length, 0);
+
+  // 5. 失效 `#不存在的标题` 跳过不挂载，不回退到整篇大标题
+  const missingHeadingNode = rootChildren[4];
+  assert.equal(missingHeadingNode.children.length, 0);
+
+  // 6. 本页内部锚点 `[[#本页标题]]` 防自引用跳过
+  const selfAnchorNode = rootChildren[5];
+  assert.equal(selfAnchorNode.children.length, 0);
+
+  // 7. 同节点包含多个不同 #标题 时，各自保留对应标题作为第一级子节点以便区分来源
+  const multiMd = [
+    "# 对比页",
+    "- 重点对比 [[DesignDoc#数据流]] 与 [[DesignDoc#安全策略]]",
+  ].join("\n");
+  const multiResult = await aggregateMocSheet(
+    parseMarkdownToSheet(multiMd, { title: "对比页", mode: "mixed" }),
+    "notes/Compare.md",
+    async (target) =>
+      target === "DesignDoc"
+        ? { path: "notes/DesignDoc.md", title: "DesignDoc", markdown: designMarkdown }
+        : null,
+    { maxLinkedNotes: 20, maxSubDepth: 2 }
+  );
+  const multiNode = multiResult.sheet.rootTopic.children[0];
+  assert.equal(multiNode.children.length, 2);
+  assert.equal(multiNode.children[0].title, "**数据流**");
+  assert.equal(multiNode.children[0].children[0].title, "采集层");
+  assert.equal(multiNode.children[1].title, "安全策略");
+  assert.equal(multiNode.children[1].children[0].title, "鉴权机制");
 });
 
 test("toggleMarkdownTodoLine toggles task checkboxes safely with CRLF preservation and validation", () => {

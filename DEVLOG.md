@@ -371,3 +371,23 @@
    - 版本号由 `0.3.0` 升级至 `0.3.1`，补充 `versions.json` 兼容映射。
 2. **完整测试、生产构建与 GitHub Release 发布**
    - 验证 `npm test`（12/12）、`npm run build` 与 `npm run sync` 全部通过后，创建 `0.3.1` 标签并发布 `MindMap Lens v0.3.1` Release（附带 `main.js`、`manifest.json`、`styles.css`）。
+
+---
+
+## 2026-12-14 · 修复阅读视图节点跳转与优化 MOC `[[文件名#标题]]` 局部聚合
+
+### 根因定位
+1. **阅读视图不跳转**：Obsidian 的 `MarkdownView` 在阅读视图（`getMode() === "preview"`）下仍保有隐藏的 `view.editor` 实例，`jumpToSourceLine` 误将定位与高亮发送给隐藏的 CodeMirror 编辑器，前台 `previewMode` 未收到滚动指令。
+2. **MOC `#标题` 链接聚合从大标题开始**：`extractWikilinkTargets` 此前直接截断 `#` 子路径，且 `visitedPaths` 仅按文件路径去重、`buildSubNoteSkeletonNodes` 始终从整篇 `subRoot` 起算。
+
+### 本次变更
+1. **阅读视图定位与段落高亮（`src/views/MarkdownMindMapView.ts`、`src/views/editorHighlight.ts`、`styles.css`）**
+   - `jumpToSourceLine` 按 `view.getMode()` 分流：`preview` 模式调用新增的 `highlightPreviewLine`，通过 `openFile(..., { eState: { line } })`、`view.setEphemeralState({ line })` 与 `view.previewMode.applyScroll(line)` 驱动阅读视图滚动定位，并优雅降级定位对应 section / `[data-line]` DOM 施加 2.4 秒闪烁高亮（`.mms-preview-line-highlight`）。
+2. **MOC `[[文件名#标题]]` 局部子树聚合（`src/utils/mocAggregator.ts`、`tests/run-tests.mjs`）**
+   - 保留完整双链目标与 `#标题` / `#父标题#子标题` 路径（区分 `#^block-id` 块引用与 `[[#本页标题]]` 内部锚点），仅匹配真实 Markdown 标题行，避免误命中同名列表项。
+   - 去重键细化为 `path#headingPath`，支持同一笔记不同章节分别聚合且复用单次文件读取与解析缓存；`aggregatedNoteCount` 按去重文件篇数统计。
+   - 智能去重挂载：单链接且节点标题等价于该 `#标题` 时直接展开其下级子节点，多链接或自定义上下文父节点则保留 `#标题` 自身作为第一级入口；失效 `#标题` 跳过不误挂整篇。
+
+### 验证与同步
+- `npm test`：13/13 用例全部通过（新增 `[[note#heading]]`、多级 `#父#子` 消歧、自定义上下文父节点、多链接同节点、失效标题与本页锚点覆盖测试）。
+- `npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 通过，产物已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`（`main.js` 107,792 bytes、`styles.css` 18,415 bytes）。

@@ -25,6 +25,71 @@ export interface MindSheet {
   topicCount: number;
 }
 
+export interface VirtualMindMapPayload {
+  /** 同源页签复用标识（不传或 newTab=true 时新建独立页签） */
+  sourceId?: string;
+  /** 强制在新页签打开，不复用已有 sourceId 页签 */
+  newTab?: boolean;
+  /** 导图根标题与页签标题 */
+  title: string;
+  /** 顶栏来源前缀角标（如 "Vault-Lens"） */
+  sourceLabel?: string;
+  /** 相对双链解析基准路径（如目录路径或 ""） */
+  sourcePath?: string;
+  /** Markdown 文本源（与 sheet 二选一） */
+  markdown?: string;
+  /** 预构建 MindSheet（优先于 markdown，可无损携带标签与双链） */
+  sheet?: MindSheet;
+  /** 解析 markdown 时的拆分模式，默认 "mixed" */
+  splitMode?: MarkdownSplitMode;
+  /** 是否在筛选/样式栏显示 Markdown 拆分与 MOC 选项，默认 false */
+  showMarkdownOptions?: boolean;
+  /** 初始默认展开层级（可选，未传则遵循全局设置） */
+  defaultExpandDepth?: number;
+}
+
+export interface EmbeddedMindMapUpdateOptions {
+  /** 导图根标题（用于导出默认文件名与解析标题） */
+  title: string;
+  /** 相对双链解析基准路径（如当前目录路径或 ""） */
+  sourcePath?: string;
+  /** 预构建 MindSheet（优先于 markdown） */
+  sheet?: MindSheet;
+  /** Markdown 文本源（与 sheet 二选一） */
+  markdown?: string;
+  /** 解析 markdown 时的拆分模式 */
+  splitMode?: MarkdownSplitMode;
+  /** 默认展开层级（覆盖全局设置） */
+  defaultExpandDepth?: number;
+  /** 为 true 时重置视口与展开态（切换目标目录时建议为 true） */
+  resetView?: boolean;
+}
+
+export interface EmbeddedMindMapCallbacks {
+  /** 节点右键菜单回调（宿主可接管为自定义目录/文件菜单） */
+  onNodeContextMenu?: (node: MindNode, evt: MouseEvent) => void;
+  /** 节点详情卡附加主按钮（例如目录节点的“钻入此目录”） */
+  getInspectorAction?: (
+    node: MindNode
+  ) => { label: string; onClick: () => void } | null;
+  /** 局部聚焦分支变更通知（用于宿主展示“恢复整篇”提示条） */
+  onFocusBranchChange?: (focusedNode: MindNode | null) => void;
+}
+
+export interface EmbeddedMindMapHandle {
+  update(options: EmbeddedMindMapUpdateOptions): void;
+  expandToLevel(level: number): void;
+  collapseToRoot(): void;
+  fitToScreen(): void;
+  setLayoutDirection(dir: LayoutDirection): void;
+  getLayoutDirection(): LayoutDirection;
+  clearFocusSubtree(): void;
+  exportSvg(filename?: string): void;
+  exportPng(filename?: string): Promise<void>;
+  applySettingsUpdate(): void;
+  destroy(): void;
+}
+
 export interface ParsedXMindResult {
   sheets: MindSheet[];
   thumbnailBytes: Uint8Array | null;

@@ -23,6 +23,7 @@ import {
   MindNode,
   MindSheet,
   NodeSpacing,
+  VirtualMindMapPayload,
 } from "../types";
 import { CanvasRenderer } from "./CanvasRenderer";
 import { renderControlsBar } from "./ControlsBar";
@@ -31,15 +32,18 @@ import { openMindNodeLink } from "./linkOpener";
 import { OutlineRenderer } from "./OutlineRenderer";
 
 export const VIEW_TYPE_MARKDOWN_MINDMAP = "mindmap-lens-markdown";
+export const VIEW_TYPE_VIRTUAL_MINDMAP = "mindmap-lens-virtual";
 
 /**
  * Markdown 笔记实时导图联动视图：
  * 支持自动跟随当前活动 .md 笔记、编辑防抖刷新、单笔记偏好持久化、自定义分层/筛选/样式管线、导出 SVG/PNG 与双向定位。
  */
 export class MarkdownMindMapView extends ItemView {
+  protected readonly isVirtual: boolean = false;
   private readonly plugin: MindMapStudioPlugin;
 
   private activeFile: TFile | null = null;
+  private virtualPayload: VirtualMindMapPayload | null = null;
   private rawSheet: MindSheet | null = null;
   private displaySheet: MindSheet | null = null;
 
@@ -107,6 +111,11 @@ export class MarkdownMindMapView extends ItemView {
   }
 
   getDisplayText(): string {
+    if (this.isVirtual) {
+      return this.virtualPayload?.title
+        ? `导图: ${this.virtualPayload.title}`
+        : "独立导图";
+    }
     return this.activeFile
       ? `导图: ${this.activeFile.basename}`
       : "Markdown 导图";
@@ -116,29 +125,43 @@ export class MarkdownMindMapView extends ItemView {
     this.contentEl.addClass("mms-viewer-root");
     document.addEventListener("keydown", this.onKeyDownBound);
 
-    this.registerEvent(
-      this.app.workspace.on("file-open", (file) => {
-        if (file && file.extension === "md") {
-          if (this.suppressFollowPath && file.path === this.suppressFollowPath) {
-            this.suppressFollowPath = null;
-            return;
+    if (!this.isVirtual) {
+      this.registerEvent(
+        this.app.workspace.on("file-open", (file) => {
+          if (file && file.extension === "md") {
+            if (
+              this.suppressFollowPath &&
+              file.path === this.suppressFollowPath
+            ) {
+              this.suppressFollowPath = null;
+              return;
+            }
+            void this.bindFile(file);
           }
-          void this.bindFile(file);
-        }
-      })
-    );
+        })
+      );
 
-    this.registerEvent(
-      this.app.workspace.on("editor-change", (editor, info) => {
-        const changedFile = info.file;
-        if (!changedFile || !this.activeFile) return;
-        if (changedFile.path !== this.activeFile.path) return;
-        const text = editor.getValue();
-        this.scheduleRefreshFromText(text);
-      })
-    );
+      this.registerEvent(
+        this.app.workspace.on("editor-change", (editor, info) => {
+          const changedFile = info.file;
+          if (!changedFile || !this.activeFile) return;
+          if (changedFile.path !== this.activeFile.path) return;
+          const text = editor.getValue();
+          this.scheduleRefreshFromText(text);
+        })
+      );
+    }
 
     this.buildShell();
+
+    if (this.isVirtual) {
+      if (this.virtualPayload) {
+        await this.loadVirtualPayload(this.virtualPayload);
+      } else {
+        this.renderEmptyState("当前为外部联动导图视图，请从来源插件重新打开");
+      }
+      return;
+    }
 
     const current = this.app.workspace.getActiveFile();
     if (current && current.extension === "md") {
@@ -157,7 +180,55 @@ export class MarkdownMindMapView extends ItemView {
   }
 
   isBoundTo(file: TFile): boolean {
+    if (this.isVirtual) return false;
     return this.activeFile?.path === file.path && this.rawSheet !== null;
+  }
+
+  getVirtualSourceId(): string | null {
+    return this.virtualPayload?.sourceId ?? null;
+  }
+
+  async loadVirtualPayload(payload: VirtualMindMapPayload): Promise<void> {
+    this.activeFile = null;
+    this.virtualPayload = { ...payload };
+    this.splitMode = payload.splitMode ?? this.plugin.settings.markdownSplitMode;
+    this.mocAggregate = false;
+    this.mocAggregateOverridden = true;
+    this.mocLinkedCount = 0;
+
+    this.focusNodeId = null;
+    this.expandedIds.clear();
+    this.selectedNodeId = null;
+    this.filterQuery = "";
+    this.onlyUncheckedTodo = false;
+    this.maxDepth = null;
+    this.searchQuery = "";
+    this.searchMatches = [];
+    this.searchMatchIdx = -1;
+    if (this.searchInputEl) {
+      this.searchInputEl.value = "";
+    }
+    this.updateSearchCounter();
+    this.canvasRenderer.resetViewport();
+    this.refreshControlsPanel();
+
+    if (payload.sheet) {
+      this.rawSheet = payload.sheet;
+      this.applyTransformAndRender(true);
+    } else {
+      const md = payload.markdown ?? "";
+      this.rawSheet = parseMarkdownToSheet(md, {
+        title: payload.title || "独立导图",
+        mode: this.splitMode,
+      });
+      this.applyTransformAndRender(true);
+    }
+
+    this.updateHeaderLabel();
+    const leafWithHeader = this.leaf as WorkspaceLeaf & {
+      updateHeader?: () => void;
+    };
+    leafWithHeader.updateHeader?.();
   }
 
   async bindFile(file: TFile, forceReapplyPrefs = true): Promise<void> {
@@ -263,6 +334,25 @@ export class MarkdownMindMapView extends ItemView {
       this.mocAggregate = s.defaultMocAggregate;
     }
     this.refreshControlsPanel();
+
+    if (this.isVirtual) {
+      if (
+        options.rebuildData &&
+        this.virtualPayload &&
+        !this.virtualPayload.sheet &&
+        typeof this.virtualPayload.markdown === "string"
+      ) {
+        this.rawSheet = parseMarkdownToSheet(this.virtualPayload.markdown, {
+          title: this.virtualPayload.title || "独立导图",
+          mode: this.splitMode,
+        });
+        this.applyTransformAndRender(false);
+        this.updateHeaderLabel();
+        return;
+      }
+      this.renderBody();
+      return;
+    }
 
     if ((options.rebuildData || options.expandMocSubtrees) && this.activeFile) {
       const content = await this.app.vault.cachedRead(this.activeFile);
@@ -457,7 +547,10 @@ export class MarkdownMindMapView extends ItemView {
     this.nodeMap.clear();
     const root = this.displaySheet.rootTopic;
     if (root) {
-      const configuredDepth = this.plugin.settings.defaultExpandDepth;
+      const configuredDepth =
+        this.isVirtual && typeof this.virtualPayload?.defaultExpandDepth === "number"
+          ? this.virtualPayload.defaultExpandDepth
+          : this.plugin.settings.defaultExpandDepth;
       const autoExpand =
         this.displaySheet.topicCount > 400
           ? Math.min(1, configuredDepth)
@@ -494,6 +587,19 @@ export class MarkdownMindMapView extends ItemView {
 
   private updateHeaderLabel(): void {
     if (!this.badgeEl) return;
+    if (this.isVirtual) {
+      if (!this.virtualPayload || !this.displaySheet) {
+        this.badgeEl.setText("独立导图");
+        return;
+      }
+      const prefix = this.virtualPayload.sourceLabel
+        ? `${this.virtualPayload.sourceLabel} · `
+        : "";
+      this.badgeEl.setText(
+        `${prefix}${this.virtualPayload.title} · ${this.displaySheet.topicCount} 节点`
+      );
+      return;
+    }
     if (!this.activeFile || !this.displaySheet) {
       this.badgeEl.setText("未绑定笔记");
       return;
@@ -663,7 +769,9 @@ export class MarkdownMindMapView extends ItemView {
         new Notice("请先切换到「导图」视图再导出");
         return;
       }
-      this.canvasRenderer.exportSvg(this.activeFile?.basename || "mindmap");
+      this.canvasRenderer.exportSvg(
+        this.activeFile?.basename || this.virtualPayload?.title || "mindmap"
+      );
     });
 
     const exportPngBtn = rightGroup.createEl("button", {
@@ -676,7 +784,9 @@ export class MarkdownMindMapView extends ItemView {
         new Notice("请先切换到「导图」视图再导出");
         return;
       }
-      void this.canvasRenderer.exportPng(this.activeFile?.basename || "mindmap");
+      void this.canvasRenderer.exportPng(
+        this.activeFile?.basename || this.virtualPayload?.title || "mindmap"
+      );
     });
 
     const toggleControlsBtn = rightGroup.createEl("button", {
@@ -709,7 +819,9 @@ export class MarkdownMindMapView extends ItemView {
     renderControlsBar(
       this.controlsEl,
       {
-        showMarkdownOptions: true,
+        showMarkdownOptions: this.isVirtual
+          ? Boolean(this.virtualPayload?.showMarkdownOptions)
+          : true,
         splitMode: this.splitMode,
         layoutDirection: this.layoutDirection,
         lineStyle: this.lineStyle,
@@ -728,6 +840,19 @@ export class MarkdownMindMapView extends ItemView {
         onSplitModeChange: (mode) => {
           this.splitMode = mode;
           this.persistNotePreferences();
+          if (
+            this.isVirtual &&
+            this.virtualPayload &&
+            !this.virtualPayload.sheet &&
+            typeof this.virtualPayload.markdown === "string"
+          ) {
+            this.rawSheet = parseMarkdownToSheet(this.virtualPayload.markdown, {
+              title: this.virtualPayload.title || "独立导图",
+              mode: this.splitMode,
+            });
+            this.applyTransformAndRender(false);
+            return;
+          }
           if (this.activeFile) {
             void this.bindFile(this.activeFile, false);
           }
@@ -798,16 +923,22 @@ export class MarkdownMindMapView extends ItemView {
 
     if (!this.displaySheet || !this.displaySheet.rootTopic) {
       this.renderEmptyState(
-        this.activeFile ? "当前筛选条件下无匹配节点" : "请打开一个 Markdown (.md) 笔记"
+        this.activeFile || this.virtualPayload
+          ? "当前筛选条件下无匹配节点"
+          : this.isVirtual
+            ? "当前为外部联动导图视图，请从来源插件重新打开"
+            : "请打开一个 Markdown (.md) 笔记"
       );
       return;
     }
 
     const rootTopic = this.displaySheet.rootTopic;
+    const linkSourcePath =
+      this.activeFile?.path ?? this.virtualPayload?.sourcePath ?? "";
     const openLink = (href: string, node: MindNode): void => {
       void openMindNodeLink(href, node, {
         app: this.app,
-        sourcePath: this.activeFile?.path ?? "",
+        sourcePath: linkSourcePath,
       });
     };
 
@@ -830,7 +961,7 @@ export class MarkdownMindMapView extends ItemView {
         colorTheme: this.colorTheme,
         showNoteBadge: this.plugin.settings.showNoteBadge,
         app: this.app,
-        sourcePath: this.activeFile?.path ?? "",
+        sourcePath: linkSourcePath,
         onSelectNode: (node) => {
           this.selectedNodeId = node.id;
           this.scheduleSaveReadingState();
@@ -842,9 +973,11 @@ export class MarkdownMindMapView extends ItemView {
           this.applyTransformAndRender(true);
         },
         onOpenLink: openLink,
-        onToggleTodo: (node) => {
-          void this.toggleTodoForNode(node);
-        },
+        onToggleTodo: this.isVirtual
+          ? undefined
+          : (node) => {
+              void this.toggleTodoForNode(node);
+            },
         onViewportChange: () => {
           this.scheduleSaveReadingState();
         },
@@ -862,9 +995,11 @@ export class MarkdownMindMapView extends ItemView {
           void this.jumpToSourceLine(node);
         },
         onOpenLink: openLink,
-        onToggleTodo: (node) => {
-          void this.toggleTodoForNode(node);
-        },
+        onToggleTodo: this.isVirtual
+          ? undefined
+          : (node) => {
+              void this.toggleTodoForNode(node);
+            },
       });
     }
   }
@@ -1108,5 +1243,18 @@ export class MarkdownMindMapView extends ItemView {
     }
     this.selectedNodeId = nodeId;
     this.renderBody(nodeId);
+  }
+}
+
+/**
+ * 独立虚拟导图视图（不绑定磁盘 .md 文件，不跟随活动笔记切换）：
+ * 供 Vault-Lens 等外部插件通过 MindMapStudioPlugin.openVirtualMindMap() 展示内存导图，
+ * 复用完整的画布/大纲渲染、缩放、搜索、局部聚焦、双链跳转与 SVG/PNG 导出能力。
+ */
+export class VirtualMindMapView extends MarkdownMindMapView {
+  protected override readonly isVirtual = true;
+
+  getViewType(): string {
+    return VIEW_TYPE_VIRTUAL_MINDMAP;
   }
 }

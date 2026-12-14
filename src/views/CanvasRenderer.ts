@@ -71,6 +71,10 @@ export interface CanvasRenderOptions {
   onFocusSubtree?: (node: MindNode) => void;
   onOpenLink?: (href: string, node: MindNode) => void;
   onToggleTodo?: (node: MindNode) => void;
+  onNodeContextMenu?: (node: MindNode, evt: MouseEvent) => void;
+  getInspectorAction?: (
+    node: MindNode
+  ) => { label: string; onClick: () => void } | null;
   onViewportChange?: (state: ViewportState) => void;
 }
 
@@ -288,6 +292,8 @@ export class CanvasRenderer {
       onFocusSubtree,
       onOpenLink,
       onToggleTodo,
+      onNodeContextMenu,
+      getInspectorAction,
     } = options;
 
     this.clearPendingRelayout();
@@ -419,12 +425,33 @@ export class CanvasRenderer {
         viewport.focus({ preventScroll: true });
         this.selectNodeVisual(node.id);
         onSelectNode(node);
-        this.renderInspector(viewport, node, onFocusSubtree, onOpenLink);
+        this.renderInspector(
+          viewport,
+          node,
+          onFocusSubtree,
+          onOpenLink,
+          getInspectorAction
+        );
       });
+
+      if (onNodeContextMenu) {
+        el.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.selectNodeVisual(node.id);
+          onSelectNode(node);
+          onNodeContextMenu(node, e);
+        });
+      }
 
       el.addEventListener("dblclick", (e) => {
         e.stopPropagation();
-        if (!hasChildren) return;
+        if (!hasChildren) {
+          if (onOpenLink && node.href) {
+            onOpenLink(node.href, node);
+          }
+          return;
+        }
         onToggleExpand(node.id);
       });
 
@@ -537,7 +564,13 @@ export class CanvasRenderer {
         selectedNode.href ||
         (selectedNode.labels && selectedNode.labels.length > 0))
     ) {
-      this.renderInspector(viewport, selectedNode, onFocusSubtree, onOpenLink);
+      this.renderInspector(
+        viewport,
+        selectedNode,
+        onFocusSubtree,
+        onOpenLink,
+        getInspectorAction
+      );
     }
 
     // 左下角缩放栏
@@ -983,7 +1016,8 @@ export class CanvasRenderer {
           this.lastViewport,
           nextNode,
           opts.onFocusSubtree,
-          opts.onOpenLink
+          opts.onOpenLink,
+          opts.getInspectorAction
         );
       }
       const nextItem = this.lastItemMap.get(nextNode.id);
@@ -1196,7 +1230,10 @@ export class CanvasRenderer {
     viewport: HTMLElement,
     node: MindNode,
     onFocusSubtree?: (node: MindNode) => void,
-    onOpenLink?: (href: string, node: MindNode) => void
+    onOpenLink?: (href: string, node: MindNode) => void,
+    getInspectorAction?: (
+      node: MindNode
+    ) => { label: string; onClick: () => void } | null
   ): void {
     this.clearInspector(viewport);
     const labels = node.labels ?? [];
@@ -1206,10 +1243,11 @@ export class CanvasRenderer {
         : node.href
           ? [{ label: node.href, href: node.href }]
           : [];
+    const customAction = getInspectorAction?.(node) ?? null;
     const hasMeta = Boolean(
       node.notes || links.length > 0 || labels.length > 0 || node.sourceFilePath
     );
-    if (!hasMeta && !onFocusSubtree) return;
+    if (!hasMeta && !onFocusSubtree && !customAction) return;
 
     const panel = viewport.createDiv({ cls: "mms-inspector" });
     panel.addEventListener("pointerdown", (e) => {
@@ -1228,6 +1266,16 @@ export class CanvasRenderer {
     renderInlineMarkdown(inspectorTitleEl, node.title);
 
     const btnGroup = header.createDiv({ cls: "mms-toolbar-group" });
+    if (customAction) {
+      const customBtn = btnGroup.createEl("button", {
+        cls: "mms-btn mms-btn-primary",
+        text: customAction.label,
+      });
+      customBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        customAction.onClick();
+      });
+    }
     if (onFocusSubtree && node.children.length > 0) {
       const focusBtn = btnGroup.createEl("button", {
         cls: "mms-btn",

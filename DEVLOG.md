@@ -391,3 +391,21 @@
 ### 验证与同步
 - `npm test`：13/13 用例全部通过（新增 `[[note#heading]]`、多级 `#父#子` 消歧、自定义上下文父节点、多链接同节点、失效标题与本页锚点覆盖测试）。
 - `npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 通过，产物已同步至 `test-vault/.obsidian/plugins/mindmap-lens/`（`main.js` 107,792 bytes、`styles.css` 18,415 bytes）。
+
+
+---
+
+## 2026-12-15 · 新增独立虚拟导图视图与跨插件公开接口（Vault-Lens 联动支持）
+
+### 本次变更
+1. **独立虚拟视图与类型定义（`src/types.ts`、`src/views/MarkdownMindMapView.ts`）**
+   - 新增 `VirtualMindMapPayload` 接口与独立视图类型 `VIEW_TYPE_VIRTUAL_MINDMAP = "mindmap-lens-virtual"`（`VirtualMindMapView extends MarkdownMindMapView`）。
+   - 虚拟视图不绑定磁盘 `.md` 文件、不监听 `file-open` / `editor-change`，与右侧 Markdown 实时预览页签彻底隔离，同时完整复用画布/大纲渲染、缩放、搜索、局部聚焦、双链跳转与 SVG/PNG 导出能力。
+   - 节点无待办写回权限（只读安全），支持传入预构建 `MindSheet` 或 `markdown` 文本，并支持覆盖默认展开层级 `defaultExpandDepth`。
+2. **跨插件公开入口与叶节点双击跳转（`src/main.ts`、`src/views/CanvasRenderer.ts`、`src/views/EmbeddedMindMap.ts`）**
+   - 在 `MindMapStudioPlugin` 暴露 `openVirtualMindMap(payload)`（按 `sourceId` 复用独立页签，`newTab: true` 新开页签）与 `mountEmbeddedMindMap(containerEl, options, callbacks)`（轻量嵌入式画布控制器，供 Vault-Lens 主视图平级「导图」模式直接挂载，支持热更新、自定义右键菜单与详情卡主按钮，设置变更广播自动同步）。
+   - `CanvasRenderer` 优化叶节点双击交互：无子节点且携带 `node.href` 时双击直接打开对应链接/标题，并新增可选 `onNodeContextMenu` 与 `getInspectorAction` 扩展点。
+
+### 验证与同步
+- `npm test`：13/13 全部通过。
+- `npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 全部通过。

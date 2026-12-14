@@ -409,3 +409,21 @@
 ### 验证与同步
 - `npm test`：13/13 全部通过。
 - `npm run build`（含 `tsc -noEmit -skipLibCheck`）与 `npm run sync` 全部通过。
+
+---
+
+## 2026-12-15 · 浮窗毛玻璃工具栏重构与分支伸缩/智能入镜动效升级
+
+### 本次变更
+1. **浮窗毛玻璃顶栏与共享组件（`src/views/toolbarHelpers.ts`、`src/views/MarkdownMindMapView.ts`、`src/views/MindMapView.ts`、`styles.css`）**
+   - 抽取共享顶栏构造器，统一接入 Obsidian 内置 Lucide 图标（`setIcon`），消除双视图重复代码。
+   - **三岛悬浮毛玻璃顶栏**：将左岛（标题徽标 + 带滑动指示器的胶囊分段切换）、中岛（一体化搜索胶囊，支持动态计数、空词自动收起与 `Esc` 清空）、右岛（动作胶囊）以及筛选面板、聚焦提示条统一放入 `.mms-floating-chrome` 悬浮层（空白处可穿透拖拽画布）；底部缩放条与详情浮窗同步升级为一致的毛玻璃浮窗质感；大纲/缩略图视图补充顶部安全留白。
+   - **菜单收拢与主题污染隔离**：将原生 `<select>` `层级...` 改为 **`层级 ▾`** 菜单，将 `SVG` / `PNG`（及 XMind 视图的 `转存MD` / `复制为 Markdown`）合并进 **`导出 ▾`** 菜单；`筛选/样式` 增加生效筛选状态圆点；通过 `button.mms-btn` 提升权重并显式锁定透明底与零阴影，彻底隔离 Obsidian 全局 `button:not(.clickable-icon)` 灰底污染。
+2. **节点折叠/展开锚定、按需智能入镜与方向伸缩（`src/views/CanvasRenderer.ts`、`styles.css`）**
+   - 落地全链路克制动效：分段滑块位移、按钮微按压与搜索胶囊显隐、CSS Grid `0fr → 1fr` 筛选面板平滑展开、程序视口平滑过渡（拖拽与滚轮立即取消保 0 延迟跟手）、详情浮窗/聚焦条/视图切换淡入与定位脉冲光环；兼容 `@media (prefers-reduced-motion: reduce)`。
+   - **节点折叠/展开物理动效**：彻底移除全量节点闪烁动画；点击折叠/展开时先锁定被点击节点于鼠标原位，兄弟分支通过 FLIP 无闪烁平滑让位/回拢，新展开子节点与连线从父节点对应侧边缘伸缩长出，折叠子节点通过轻量幽灵层沿对应方向缩回父节点后销毁；在不改变当前缩放比例前提下，按需智能平移保证子节点完整入镜（超长分支将首个子节点对齐上可视边界），并动态避让顶部浮窗高度（`getTopSafeMargin`）。
+3. **本地插件同步路径配置（`scripts/sync-to-vault.mjs`、`.env.local`、`.gitignore`）**
+   - `sync-to-vault.mjs` 支持读取仓库根目录 `.env.local` 中的 `OBSIDIAN_PLUGIN_DIR`（优先级：环境变量 > `.env.local` > `test-vault` 默认值），本地配置指向 `E:\总布置笔记\.obsidian\plugins\mindmap-lens`（`.env.local` 已加入 `.gitignore`，不会提交至仓库）。
+
+### 验证与同步
+- `npm run build`（含 `tsc -noEmit -skipLibCheck`）、`npm run sync`（同步至 `E:\总布置笔记\.obsidian\plugins\mindmap-lens`）与 `npm test`（13/13）均已实测通过。

@@ -1,4 +1,4 @@
-import { FileView, Menu, Notice, normalizePath, TFile, WorkspaceLeaf } from "obsidian";
+import { FileView, Notice, normalizePath, TFile, WorkspaceLeaf } from "obsidian";
 import type MindMapStudioPlugin from "../main";
 import { parseOpmlOrMmToSheet } from "../parsers/opml";
 import { parseXMindBuffer } from "../parsers/xmind";
@@ -25,6 +25,17 @@ import { CanvasRenderer } from "./CanvasRenderer";
 import { renderControlsBar } from "./ControlsBar";
 import { openMindNodeLink } from "./linkOpener";
 import { OutlineRenderer } from "./OutlineRenderer";
+import {
+  createSearchCapsule,
+  createSegmentedControl,
+  createToolbarButton,
+  openExportMenu,
+  openLevelMenu,
+  SearchCapsuleHandle,
+  SegmentedControlHandle,
+  SegmentedOption,
+  triggerViewFadeTransition,
+} from "./toolbarHelpers";
 
 export const VIEW_TYPE_XMIND = "mindmap-lens-xmind";
 
@@ -59,11 +70,13 @@ export class XMindFileView extends FileView {
   private searchMatchIdx = -1;
 
   private bodyEl: HTMLElement | null = null;
+  private controlsCollapseEl: HTMLElement | null = null;
   private controlsEl: HTMLElement | null = null;
+  private controlsToggleBtn: HTMLButtonElement | null = null;
   private focusBannerEl: HTMLElement | null = null;
   private searchInputEl: HTMLInputElement | null = null;
-  private searchCountEl: HTMLElement | null = null;
-  private modeButtons: Record<string, HTMLButtonElement> = {};
+  private searchCapsule: SearchCapsuleHandle | null = null;
+  private segmentedControl: SegmentedControlHandle<ViewMode> | null = null;
 
   private readonly canvasRenderer = new CanvasRenderer();
   private readonly outlineRenderer = new OutlineRenderer();
@@ -103,6 +116,8 @@ export class XMindFileView extends FileView {
   async onClose(): Promise<void> {
     this.flushReadingState();
     document.removeEventListener("keydown", this.onKeyDownBound);
+    this.segmentedControl?.destroy();
+    this.segmentedControl = null;
     this.canvasRenderer.destroy();
     this.revokeThumbnail();
     this.contentEl.empty();
@@ -327,6 +342,7 @@ export class XMindFileView extends FileView {
     }
 
     this.updateFocusBanner();
+    this.updateControlsFilterIndicator();
 
     if (this.searchQuery) {
       this.runSearch(this.searchQuery, false);
@@ -356,15 +372,35 @@ export class XMindFileView extends FileView {
     });
   }
 
+  private updateControlsFilterIndicator(): void {
+    if (!this.controlsToggleBtn) return;
+    const hasActiveFilter = Boolean(
+      this.filterQuery ||
+        this.hideNotes ||
+        this.maxDepth !== null ||
+        this.focusNodeId
+    );
+    this.controlsToggleBtn.toggleClass("has-active-filter", hasActiveFilter);
+  }
+
   private buildShell(): void {
+    this.segmentedControl?.destroy();
+    this.segmentedControl = null;
     this.contentEl.empty();
 
-    const toolbar = this.contentEl.createDiv({ cls: "mms-toolbar" });
-    const leftGroup = toolbar.createDiv({ cls: "mms-toolbar-group" });
+    const floatingChrome = this.contentEl.createDiv({
+      cls: "mms-floating-chrome",
+    });
+    const toolbar = floatingChrome.createDiv({ cls: "mms-toolbar" });
+    const leftGroup = toolbar.createDiv({
+      cls: "mms-toolbar-group mms-toolbar-left",
+    });
     const centerGroup = toolbar.createDiv({
       cls: "mms-toolbar-group mms-search-group",
     });
-    const rightGroup = toolbar.createDiv({ cls: "mms-toolbar-group" });
+    const rightGroup = toolbar.createDiv({
+      cls: "mms-toolbar-group mms-toolbar-actions",
+    });
 
     const sheet = this.rawSheets[this.currentSheetIdx];
     if (this.rawSheets.length > 1) {
@@ -384,121 +420,72 @@ export class XMindFileView extends FileView {
         this.scheduleSaveReadingState();
       });
     } else if (sheet) {
-      leftGroup.createSpan({
+      const badgeText = `${sheet.title} · ${sheet.topicCount} 节点`;
+      const badgeEl = leftGroup.createSpan({
         cls: "mms-badge",
-        text: `${sheet.title} · ${sheet.topicCount} 节点`,
+        text: badgeText,
       });
+      badgeEl.title = badgeText;
     }
 
-    const modes: Array<{ id: ViewMode; label: string }> = [
-      { id: "mindmap", label: "导图" },
-      { id: "outline", label: "大纲" },
+    const modes: Array<SegmentedOption<ViewMode>> = [
+      { id: "mindmap", label: "导图", icon: "git-fork" },
+      { id: "outline", label: "大纲", icon: "list-tree" },
     ];
     if (this.thumbnailUrl) {
-      modes.push({ id: "thumbnail", label: "缩略图" });
+      modes.push({ id: "thumbnail", label: "缩略图", icon: "image" });
     }
-    const modeWrap = leftGroup.createDiv({ cls: "mms-segmented" });
-    this.modeButtons = {};
-    for (const m of modes) {
-      const btn = modeWrap.createEl("button", {
-        cls: `mms-seg-btn ${this.viewMode === m.id ? "is-active" : ""}`,
-        text: m.label,
-      });
-      btn.addEventListener("click", () => {
-        this.viewMode = m.id;
-        Object.entries(this.modeButtons).forEach(([k, el]) => {
-          el.toggleClass("is-active", k === m.id);
-        });
+    this.segmentedControl = createSegmentedControl(
+      leftGroup,
+      modes,
+      this.viewMode,
+      (nextMode) => {
+        this.viewMode = nextMode;
         this.renderBody();
-      });
-      this.modeButtons[m.id] = btn;
-    }
-
-    // 搜索框
-    const searchInput = centerGroup.createEl("input", {
-      cls: "mms-search-input",
-      type: "text",
-      placeholder: "搜索节点内容 (Ctrl+F)...",
-    });
-    searchInput.value = this.searchQuery;
-    this.searchInputEl = searchInput;
-    this.searchCountEl = centerGroup.createSpan({ cls: "mms-search-count" });
-
-    const prevBtn = centerGroup.createEl("button", {
-      cls: "mms-btn mms-btn-icon",
-      text: "↑",
-      title: "上一个匹配",
-    });
-    const nextBtn = centerGroup.createEl("button", {
-      cls: "mms-btn mms-btn-icon",
-      text: "↓",
-      title: "下一个匹配",
-    });
-    const clearBtn = centerGroup.createEl("button", {
-      cls: "mms-btn mms-btn-icon",
-      text: "×",
-      title: "清空搜索",
-    });
-
-    let searchTimer: ReturnType<typeof setTimeout> | null = null;
-    searchInput.addEventListener("input", () => {
-      if (searchTimer) clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => {
-        this.runSearch(searchInput.value, true);
-      }, 120);
-    });
-    searchInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        this.stepSearch(e.shiftKey ? -1 : 1);
+        triggerViewFadeTransition(this.bodyEl);
       }
-    });
-    prevBtn.addEventListener("click", () => this.stepSearch(-1));
-    nextBtn.addEventListener("click", () => this.stepSearch(1));
-    clearBtn.addEventListener("click", () => {
-      searchInput.value = "";
-      this.runSearch("", false);
-    });
+    );
 
-    // 右侧操作按钮
-    const expandStepBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "展开+1层",
+    // 一体化搜索胶囊
+    this.searchCapsule = createSearchCapsule(centerGroup, {
+      placeholder: "搜索节点 (Ctrl+F)...",
+      initialValue: this.searchQuery,
+      onSearch: (query, autoJump) => this.runSearch(query, autoJump),
+      onStep: (delta) => this.stepSearch(delta),
+    });
+    this.searchInputEl = this.searchCapsule.inputEl;
+
+    // 动作分组 1：层级控制
+    const expandStepBtn = createToolbarButton(rightGroup, {
+      label: "展开+1",
+      icon: "plus",
       title: "将当前可见叶子节点再向下展开一层",
     });
     expandStepBtn.addEventListener("click", () => this.expandOneMoreLevel());
 
-    const levelSelect = rightGroup.createEl("select", {
-      cls: "mms-select",
+    const levelBtn = createToolbarButton(rightGroup, {
+      label: "层级",
+      icon: "layers",
+      chevron: true,
       title: "展开到指定层级",
     });
-    for (const opt of [
-      { value: "", label: "层级..." },
-      { value: "1", label: "展开1层" },
-      { value: "2", label: "展开2层" },
-      { value: "3", label: "展开3层" },
-      { value: "all", label: "全部展开" },
-    ]) {
-      levelSelect.createEl("option", { value: opt.value, text: opt.label });
-    }
-    levelSelect.addEventListener("change", () => {
-      if (!levelSelect.value) return;
-      this.expandToLevel(
-        levelSelect.value === "all" ? Infinity : Number(levelSelect.value)
-      );
-      levelSelect.value = "";
+    levelBtn.addEventListener("click", () => {
+      openLevelMenu(levelBtn, (maxLevel) => this.expandToLevel(maxLevel));
     });
 
-    const collapseBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "收起",
+    const collapseBtn = createToolbarButton(rightGroup, {
+      label: "收起",
+      icon: "fold-vertical",
       title: "仅保留根节点展开一层",
     });
     collapseBtn.addEventListener("click", () => this.collapseToRoot());
 
-    const fitBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "适应屏幕",
+    rightGroup.createSpan({ cls: "mms-toolbar-divider" });
+
+    // 动作分组 2：视口控制
+    const fitBtn = createToolbarButton(rightGroup, {
+      label: "适应",
+      icon: "maximize-2",
       title: "重置缩放并居中导图 (Ctrl+0)",
     });
     fitBtn.addEventListener("click", () => {
@@ -507,89 +494,84 @@ export class XMindFileView extends FileView {
       }
     });
 
-    const exportSvgBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "SVG",
-      title: "导出当前可见导图为 SVG 文件",
-    });
-    exportSvgBtn.addEventListener("click", () => {
-      if (this.viewMode !== "mindmap") {
-        new Notice("请先切换到「导图」视图再导出");
-        return;
-      }
-      this.canvasRenderer.exportSvg(this.file?.basename || "xmind");
-    });
+    rightGroup.createSpan({ cls: "mms-toolbar-divider" });
 
-    const exportPngBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "PNG",
-      title: "导出当前可见导图为高清 PNG 图片",
+    // 动作分组 3：导出、筛选与外部打开
+    const exportBtn = createToolbarButton(rightGroup, {
+      label: "导出",
+      icon: "download",
+      chevron: true,
+      title: "导出 SVG / PNG 或转存为 Markdown",
     });
-    exportPngBtn.addEventListener("click", () => {
-      if (this.viewMode !== "mindmap") {
-        new Notice("请先切换到「导图」视图再导出");
-        return;
-      }
-      void this.canvasRenderer.exportPng(this.file?.basename || "xmind");
-    });
-
-    const exportMdBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "转存MD",
-      title: "将当前导图（或聚焦分支）单向转为 Markdown 笔记",
-    });
-    exportMdBtn.addEventListener("click", (e) => {
-      const sheet = this.displaySheet;
-      if (!sheet || !sheet.rootTopic) {
-        new Notice("当前没有可转存的导图内容");
-        return;
-      }
-      const menu = new Menu();
-      menu.addItem((item) => {
-        item
-          .setTitle("转存为新 Markdown 笔记")
-          .setIcon("file-plus")
-          .onClick(() => {
-            void this.exportAsMarkdownNote(sheet);
-          });
+    exportBtn.addEventListener("click", () => {
+      openExportMenu(exportBtn, {
+        onExportSvg: () => {
+          if (this.viewMode !== "mindmap") {
+            new Notice("请先切换到「导图」视图再导出");
+            return;
+          }
+          this.canvasRenderer.exportSvg(this.file?.basename || "xmind");
+        },
+        onExportPng: () => {
+          if (this.viewMode !== "mindmap") {
+            new Notice("请先切换到「导图」视图再导出");
+            return;
+          }
+          void this.canvasRenderer.exportPng(this.file?.basename || "xmind");
+        },
+        onExportMdNote: () => {
+          const current = this.displaySheet;
+          if (!current || !current.rootTopic) {
+            new Notice("当前没有可转存的导图内容");
+            return;
+          }
+          void this.exportAsMarkdownNote(current);
+        },
+        onCopyMd: () => {
+          const current = this.displaySheet;
+          if (!current || !current.rootTopic) {
+            new Notice("当前没有可转存的导图内容");
+            return;
+          }
+          void this.copyAsMarkdown(current);
+        },
       });
-      menu.addItem((item) => {
-        item
-          .setTitle("复制为 Markdown")
-          .setIcon("copy")
-          .onClick(() => {
-            void this.copyAsMarkdown(sheet);
-          });
-      });
-      menu.showAtMouseEvent(e);
     });
 
-    const toggleControlsBtn = rightGroup.createEl("button", {
-      cls: `mms-btn ${this.showControls ? "mms-btn-primary" : ""}`,
-      text: "筛选/样式",
+    const toggleControlsBtn = createToolbarButton(rightGroup, {
+      label: "筛选/样式",
+      icon: "sliders-horizontal",
+      statusDot: true,
+      cls: this.showControls ? "is-active" : "",
+      title: "展开或收起筛选与样式控制面板",
     });
+    this.controlsToggleBtn = toggleControlsBtn;
     toggleControlsBtn.addEventListener("click", () => {
       this.showControls = !this.showControls;
-      toggleControlsBtn.toggleClass("mms-btn-primary", this.showControls);
-      if (this.controlsEl) {
-        this.controlsEl.style.display = this.showControls ? "flex" : "none";
-      }
+      toggleControlsBtn.toggleClass("is-active", this.showControls);
+      this.controlsCollapseEl?.toggleClass("is-open", this.showControls);
     });
+    this.updateControlsFilterIndicator();
 
-    const extBtn = rightGroup.createEl("button", {
-      cls: "mms-btn",
-      text: "外部打开",
-      title: "使用系统默认程序打开",
+    const extBtn = createToolbarButton(rightGroup, {
+      icon: "external-link",
+      cls: "mms-btn-icon",
+      title: "使用系统默认程序外部打开",
     });
     extBtn.addEventListener("click", () => this.openExternal());
 
-    // 可折叠控制面板
-    this.controlsEl = this.contentEl.createDiv({ cls: "mms-controls-bar" });
-    this.controlsEl.style.display = this.showControls ? "flex" : "none";
+    // 平滑折叠控制面板容器（浮窗卡片）
+    this.controlsCollapseEl = floatingChrome.createDiv({
+      cls: `mms-controls-collapse ${this.showControls ? "is-open" : ""}`,
+    });
+    const collapseInner = this.controlsCollapseEl.createDiv({
+      cls: "mms-controls-collapse-inner",
+    });
+    this.controlsEl = collapseInner.createDiv({ cls: "mms-controls-bar" });
     this.refreshControlsPanel();
 
-    // 局部聚焦提示条
-    this.focusBannerEl = this.contentEl.createDiv({ cls: "mms-focus-banner" });
+    // 局部聚焦提示条（浮窗胶囊）
+    this.focusBannerEl = floatingChrome.createDiv({ cls: "mms-focus-banner" });
     this.focusBannerEl.style.display = "none";
 
     this.bodyEl = this.contentEl.createDiv({ cls: "mms-body" });
@@ -778,18 +760,11 @@ export class XMindFileView extends FileView {
   }
 
   private updateSearchCounter(): void {
-    if (!this.searchCountEl) return;
-    if (!this.searchQuery) {
-      this.searchCountEl.setText("");
-      return;
-    }
-    if (this.searchMatches.length === 0) {
-      this.searchCountEl.setText("0/0");
-    } else {
-      this.searchCountEl.setText(
-        `${this.searchMatchIdx + 1}/${this.searchMatches.length}`
-      );
-    }
+    this.searchCapsule?.updateCounter(
+      this.searchQuery,
+      this.searchMatchIdx,
+      this.searchMatches.length
+    );
   }
 
   private focusNode(nodeId: string): void {

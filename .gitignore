@@ -5,4 +5,5 @@ data.json
 .DS_Store
 *.log
 test-vault/
+.env.local
 

@@ -33,6 +33,8 @@ export interface LayoutItem {
 }
 
 export interface LayoutEdge {
+  fromId: string;
+  toId: string;
   fromX: number;
   fromY: number;
   toX: number;
@@ -84,6 +86,35 @@ interface VisibleDomEntry {
   toggleBtn: HTMLButtonElement | null;
 }
 
+interface CollapseGhostNode {
+  el: HTMLElement;
+  relX: number;
+  relY: number;
+  w: number;
+  h: number;
+  direction: "right" | "left";
+}
+
+interface CollapseGhostEdge {
+  d: string;
+  depth: number;
+  direction: "right" | "left";
+}
+
+interface PendingToggleAction {
+  nodeId: string;
+  expanding: boolean;
+  anchorOldX: number;
+  anchorOldCenterY: number;
+  prevPanX: number;
+  prevPanY: number;
+  prevItems: Map<string, LayoutItem>;
+  collapseGhosts?: {
+    nodes: CollapseGhostNode[];
+    edges: CollapseGhostEdge[];
+  };
+}
+
 const SPACING_PRESETS: Record<
   Exclude<NodeSpacing, "custom">,
   { hGap: number; vGap: number }
@@ -101,7 +132,7 @@ const SPACING_PRESETS: Record<
 export class CanvasRenderer {
   private scale = 1;
   private panX = 40;
-  private panY = 40;
+  private panY = 64;
   private isDragging = false;
   private dragMoved = false;
   private dragStartX = 0;
@@ -117,6 +148,12 @@ export class CanvasRenderer {
   private lastItemMap = new Map<string, LayoutItem>();
   private applyTransformFn: (() => void) | null = null;
   private inspectorComponent: Component | null = null;
+  private lastInspectorNodeId: string | null = null;
+  private viewportAnimTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingToggleAction: PendingToggleAction | null = null;
+  private toggleAnimRafId: number | null = null;
+  private toggleAnimCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeGhostLayer: HTMLElement | null = null;
   private pendingResizeObserver: ResizeObserver | null = null;
   private pendingRelayoutFrame: number | null = null;
 
@@ -135,6 +172,9 @@ export class CanvasRenderer {
   destroy(): void {
     window.removeEventListener("pointermove", this.onPointerMoveBound);
     window.removeEventListener("pointerup", this.onPointerUpBound);
+    this.cancelViewportAnimation();
+    this.clearToggleAnimation();
+    this.pendingToggleAction = null;
     this.clearPendingRelayout();
     this.clearInspector(this.lastViewport);
     this.lastLayout = null;
@@ -201,11 +241,155 @@ export class CanvasRenderer {
     }
   }
 
+  private prefersReducedMotion(): boolean {
+    return Boolean(
+      typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  private clearToggleAnimation(): void {
+    if (this.toggleAnimRafId !== null) {
+      cancelAnimationFrame(this.toggleAnimRafId);
+      this.toggleAnimRafId = null;
+    }
+    if (this.toggleAnimCleanupTimer !== null) {
+      clearTimeout(this.toggleAnimCleanupTimer);
+      this.toggleAnimCleanupTimer = null;
+    }
+    if (this.activeGhostLayer) {
+      this.activeGhostLayer.remove();
+      this.activeGhostLayer = null;
+    }
+  }
+
+  /**
+   * 在折叠/展开前记录点击节点的屏幕锚点、已有节点布局及折叠幽灵快照，
+   * 使重排后被点击节点严格锁死在鼠标原位，同时让子节点沿父级方向伸缩、兄弟节点平滑让位。
+   */
+  private triggerToggleExpand(nodeId: string): void {
+    const opts = this.lastOptions;
+    if (!opts) return;
+
+    const anchorItem = this.lastItemMap.get(nodeId);
+    const isCurrentlyExpanded = opts.expandedIds.has(nodeId);
+
+    if (anchorItem) {
+      const prevItems = new Map<string, LayoutItem>(this.lastItemMap);
+      const action: PendingToggleAction = {
+        nodeId,
+        expanding: !isCurrentlyExpanded,
+        anchorOldX: anchorItem.x,
+        anchorOldCenterY: anchorItem.y + anchorItem.h / 2,
+        prevPanX: this.panX,
+        prevPanY: this.panY,
+        prevItems,
+      };
+
+      if (isCurrentlyExpanded && !this.prefersReducedMotion()) {
+        const descendantIds = new Set<string>();
+        const collectVisibleDescendants = (curr: MindNode): void => {
+          for (const child of curr.children) {
+            if (this.lastItemMap.has(child.id)) {
+              descendantIds.add(child.id);
+              collectVisibleDescendants(child);
+            }
+          }
+        };
+        collectVisibleDescendants(anchorItem.node);
+
+        if (descendantIds.size > 0 && descendantIds.size <= 60) {
+          const ghostNodes: CollapseGhostNode[] = [];
+          for (const descId of descendantIds) {
+            const descItem = this.lastItemMap.get(descId);
+            const descEl = this.lastDomMap.get(descId);
+            if (!descItem || !descEl) continue;
+            const clone = descEl.cloneNode(true) as HTMLElement;
+            clone.removeClass(
+              "is-selected",
+              "is-match",
+              "is-active-match",
+              "mms-node-pulse"
+            );
+            clone.addClass("mms-ghost-node");
+            ghostNodes.push({
+              el: clone,
+              relX: descItem.x - anchorItem.x,
+              relY: descItem.y - anchorItem.y,
+              w: descItem.w,
+              h: descItem.h,
+              direction: descItem.direction,
+            });
+          }
+
+          const ghostEdges: CollapseGhostEdge[] = [];
+          if (this.lastLayout) {
+            const lineStyle = opts.lineStyle ?? "bezier";
+            for (const edge of this.lastLayout.edges) {
+              if (!descendantIds.has(edge.toId)) continue;
+              const toItem = this.lastItemMap.get(edge.toId);
+              const x1 = edge.fromX - anchorItem.x;
+              const y1 = edge.fromY - anchorItem.y;
+              const x2 = edge.toX - anchorItem.x;
+              const y2 = edge.toY - anchorItem.y;
+              const mx = (x1 + x2) / 2;
+              const d =
+                lineStyle === "orthogonal"
+                  ? `M ${x1} ${y1} L ${mx} ${y1} L ${mx} ${y2} L ${x2} ${y2}`
+                  : `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+              ghostEdges.push({
+                d,
+                depth: edge.depth,
+                direction: toItem?.direction ?? anchorItem.direction,
+              });
+            }
+          }
+
+          action.collapseGhosts = {
+            nodes: ghostNodes,
+            edges: ghostEdges,
+          };
+        }
+      }
+
+      this.pendingToggleAction = action;
+    }
+
+    opts.onToggleExpand(nodeId);
+  }
+
+  private cancelViewportAnimation(): void {
+    if (this.viewportAnimTimer !== null) {
+      clearTimeout(this.viewportAnimTimer);
+      this.viewportAnimTimer = null;
+    }
+    this.lastStage?.removeClass("is-animating-viewport");
+  }
+
+  private applyAnimatedTransform(): void {
+    if (!this.applyTransformFn) return;
+    if (!this.lastStage) {
+      this.applyTransformFn();
+      return;
+    }
+    if (this.viewportAnimTimer !== null) {
+      clearTimeout(this.viewportAnimTimer);
+    }
+    const stage = this.lastStage;
+    stage.addClass("is-animating-viewport");
+    this.applyTransformFn();
+    this.viewportAnimTimer = setTimeout(() => {
+      this.viewportAnimTimer = null;
+      stage.removeClass("is-animating-viewport");
+    }, 260);
+  }
+
   private clearInspector(viewport?: HTMLElement | null): void {
     if (this.inspectorComponent) {
       this.inspectorComponent.unload();
       this.inspectorComponent = null;
     }
+    this.lastInspectorNodeId = null;
     if (viewport) {
       viewport.querySelectorAll(".mms-inspector").forEach((el) => el.remove());
     }
@@ -214,7 +398,28 @@ export class CanvasRenderer {
   resetViewport(): void {
     this.scale = 1;
     this.panX = 40;
-    this.panY = 40;
+    this.panY = 64;
+  }
+
+  /**
+   * 动态计算顶部安全边距（自动避让顶部浮窗工具栏，含窄屏折行高度；嵌入式无顶栏时保持 36px）
+   */
+  private getTopSafeMargin(viewport: HTMLElement | null = this.lastViewport): number {
+    if (!viewport) return 56;
+    const root = viewport.closest(".mms-viewer-root");
+    if (!root || root.classList.contains("mms-embedded-root")) {
+      return 36;
+    }
+    const toolbar = root.querySelector(".mms-toolbar");
+    if (toolbar) {
+      const tRect = toolbar.getBoundingClientRect();
+      const vRect = viewport.getBoundingClientRect();
+      const covered = Math.max(0, tRect.bottom - vRect.top);
+      if (covered > 0) {
+        return Math.ceil(covered) + 14;
+      }
+    }
+    return 56;
   }
 
   getViewportState(): ViewportState {
@@ -246,18 +451,24 @@ export class CanvasRenderer {
     const rect = this.lastViewport.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const scaleX = (rect.width - 60) / Math.max(this.lastLayout.width, 1);
-    const scaleY = (rect.height - 60) / Math.max(this.lastLayout.height, 1);
+    const topMargin = this.getTopSafeMargin(this.lastViewport);
+    const sideMargin = 30;
+    const bottomMargin = 36;
+    const availW = Math.max(rect.width - sideMargin * 2, 120);
+    const availH = Math.max(rect.height - topMargin - bottomMargin, 100);
+
+    const scaleX = availW / Math.max(this.lastLayout.width, 1);
+    const scaleY = availH / Math.max(this.lastLayout.height, 1);
     this.scale = Math.min(1, Math.max(0.25, Math.min(scaleX, scaleY)));
     this.panX = Math.max(
-      20,
+      sideMargin,
       (rect.width - this.lastLayout.width * this.scale) / 2
     );
     this.panY = Math.max(
-      20,
-      (rect.height - this.lastLayout.height * this.scale) / 2
+      topMargin,
+      topMargin + (availH - this.lastLayout.height * this.scale) / 2
     );
-    if (this.applyTransformFn) this.applyTransformFn();
+    this.applyAnimatedTransform();
     this.notifyViewportChange();
   }
 
@@ -296,6 +507,12 @@ export class CanvasRenderer {
       getInspectorAction,
     } = options;
 
+    const hadPreviousLayout = this.lastLayout !== null;
+    const prevInspectorNodeId = this.lastInspectorNodeId;
+    const toggleAction = this.pendingToggleAction;
+    this.pendingToggleAction = null;
+    this.cancelViewportAnimation();
+    this.clearToggleAnimation();
     this.clearPendingRelayout();
     this.clearInspector(this.lastViewport);
     this.lastOptions = options;
@@ -452,7 +669,7 @@ export class CanvasRenderer {
           }
           return;
         }
-        onToggleExpand(node.id);
+        this.triggerToggleExpand(node.id);
       });
 
       let toggleBtn: HTMLButtonElement | null = null;
@@ -466,7 +683,7 @@ export class CanvasRenderer {
         });
         toggleBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          onToggleExpand(node.id);
+          this.triggerToggleExpand(node.id);
         });
       }
 
@@ -541,6 +758,7 @@ export class CanvasRenderer {
     stage.style.height = `${layout.height}px`;
     svg.setAttribute("width", String(layout.width));
     svg.setAttribute("height", String(layout.height));
+    const edgeEntries: Array<{ edge: LayoutEdge; path: SVGPathElement }> = [];
     for (const edge of layout.edges) {
       const path = document.createElementNS(svgNS, "path");
       const x1 = edge.fromX;
@@ -555,6 +773,89 @@ export class CanvasRenderer {
       path.setAttribute("d", d);
       path.setAttribute("class", `mms-edge depth-${Math.min(edge.depth, 4)}`);
       svg.appendChild(path);
+      edgeEntries.push({ edge, path });
+    }
+
+    // 5b. 节点折叠/展开：先锁定点击节点原位，再按需智能平推保证子节点/父节点舒适入镜（绝不擅改缩放，原有节点绝不闪烁）
+    let anchorViewportCompensated = false;
+    let smartPanTarget: { panX: number; panY: number } | null = null;
+    const anchorNewItem = toggleAction
+      ? this.lastItemMap.get(toggleAction.nodeId) ?? null
+      : null;
+
+    if (toggleAction && anchorNewItem && !centerTargetItem) {
+      const newCenterY = anchorNewItem.y + anchorNewItem.h / 2;
+      const shiftX = toggleAction.anchorOldX - anchorNewItem.x;
+      const shiftY = toggleAction.anchorOldCenterY - newCenterY;
+      const anchoredPanX = toggleAction.prevPanX + shiftX * this.scale;
+      const anchoredPanY = toggleAction.prevPanY + shiftY * this.scale;
+
+      this.panX = anchoredPanX;
+      this.panY = anchoredPanY;
+      anchorViewportCompensated = true;
+
+      const desiredPan = this.computeSmartToggleViewport(
+        toggleAction.expanding,
+        anchorNewItem,
+        layout,
+        viewport,
+        viewportRect.width,
+        viewportRect.height,
+        anchoredPanX,
+        anchoredPanY
+      );
+      const needsSmartPan =
+        Math.abs(desiredPan.panX - anchoredPanX) > 1 ||
+        Math.abs(desiredPan.panY - anchoredPanY) > 1;
+
+      if (needsSmartPan) {
+        if (this.prefersReducedMotion()) {
+          this.panX = desiredPan.panX;
+          this.panY = desiredPan.panY;
+        } else {
+          smartPanTarget = desiredPan;
+        }
+      }
+
+      if (!this.prefersReducedMotion() && domEntries.length <= 150) {
+        const panDeltaStageX = (toggleAction.prevPanX - anchoredPanX) / this.scale;
+        const panDeltaStageY = (toggleAction.prevPanY - anchoredPanY) / this.scale;
+        const pendingSmartPan = smartPanTarget;
+        this.playToggleBranchAnimation(
+          stage,
+          svgNS,
+          toggleAction,
+          anchorNewItem,
+          layout.items,
+          domEntryMap,
+          edgeEntries,
+          panDeltaStageX,
+          panDeltaStageY,
+          pendingSmartPan
+            ? () => {
+                if (
+                  !viewport.isConnected ||
+                  this.lastStage !== stage ||
+                  this.isDragging
+                ) {
+                  return;
+                }
+                this.panX = pendingSmartPan.panX;
+                this.panY = pendingSmartPan.panY;
+                this.applyAnimatedTransform();
+                this.notifyViewportChange();
+              }
+            : undefined
+        );
+        // 若已有分支动画托管同一帧 rAF，则无需重复调度视口平移
+        if (this.toggleAnimRafId !== null) {
+          smartPanTarget = null;
+        }
+      }
+    }
+
+    if (centerTargetItem) {
+      domEntryMap.get(centerTargetItem.node.id)?.el.addClass("mms-node-pulse");
     }
 
     const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) : null;
@@ -569,7 +870,8 @@ export class CanvasRenderer {
         selectedNode,
         onFocusSubtree,
         onOpenLink,
-        getInspectorAction
+        getInspectorAction,
+        prevInspectorNodeId !== selectedNode.id
       );
     }
 
@@ -578,6 +880,7 @@ export class CanvasRenderer {
     const zoomOutBtn = zoomBar.createEl("button", {
       cls: "mms-btn mms-btn-icon",
       text: "−",
+      title: "缩小画布",
     });
     const zoomLabel = zoomBar.createSpan({
       cls: "mms-zoom-label",
@@ -586,6 +889,7 @@ export class CanvasRenderer {
     const zoomInBtn = zoomBar.createEl("button", {
       cls: "mms-btn mms-btn-icon",
       text: "+",
+      title: "放大画布",
     });
 
     const applyTransform = () => {
@@ -596,13 +900,13 @@ export class CanvasRenderer {
     zoomOutBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.scale = Math.max(0.2, this.scale - 0.15);
-      applyTransform();
+      this.applyAnimatedTransform();
       this.notifyViewportChange();
     });
     zoomInBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       this.scale = Math.min(2.5, this.scale + 0.15);
-      applyTransform();
+      this.applyAnimatedTransform();
       this.notifyViewportChange();
     });
 
@@ -615,6 +919,7 @@ export class CanvasRenderer {
       ) {
         return;
       }
+      this.cancelViewportAnimation();
       viewport.focus({ preventScroll: true });
       this.isDragging = true;
       this.dragMoved = false;
@@ -633,6 +938,7 @@ export class CanvasRenderer {
       "wheel",
       (e) => {
         e.preventDefault();
+        this.cancelViewportAnimation();
         const rect = viewport.getBoundingClientRect();
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
@@ -656,9 +962,18 @@ export class CanvasRenderer {
       { passive: false }
     );
 
+    this.lastLayout = layout;
+    this.lastViewport = viewport;
+    this.lastStage = stage;
+    this.applyTransformFn = applyTransform;
+
     if (centerTargetItem) {
       const targetItem = centerTargetItem;
+      if (hadPreviousLayout) {
+        applyTransform();
+      }
       requestAnimationFrame(() => {
+        if (!viewport.isConnected || this.lastStage !== stage) return;
         const rect = viewport.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           this.panX =
@@ -666,17 +981,32 @@ export class CanvasRenderer {
           this.panY =
             rect.height / 2 - (targetItem.y + targetItem.h / 2) * this.scale;
         }
-        applyTransform();
+        if (hadPreviousLayout) {
+          this.applyAnimatedTransform();
+        } else {
+          applyTransform();
+        }
         this.notifyViewportChange();
       });
     } else {
       applyTransform();
+      if (smartPanTarget) {
+        const nextPan = smartPanTarget;
+        void stage.offsetWidth;
+        this.toggleAnimRafId = requestAnimationFrame(() => {
+          this.toggleAnimRafId = null;
+          if (!viewport.isConnected || this.lastStage !== stage || this.isDragging) {
+            return;
+          }
+          this.panX = nextPan.panX;
+          this.panY = nextPan.panY;
+          this.applyAnimatedTransform();
+          this.notifyViewportChange();
+        });
+      } else if (anchorViewportCompensated) {
+        this.notifyViewportChange();
+      }
     }
-
-    this.lastLayout = layout;
-    this.lastViewport = viewport;
-    this.lastStage = stage;
-    this.applyTransformFn = applyTransform;
   }
 
   /**
@@ -892,6 +1222,7 @@ export class CanvasRenderer {
     const screenTop = item.y * this.scale + this.panY;
     const screenBottom = (item.y + item.h) * this.scale + this.panY;
     const margin = 48;
+    const topMargin = Math.max(margin, this.getTopSafeMargin(this.lastViewport));
 
     let changed = false;
     if (screenLeft < margin) {
@@ -902,8 +1233,8 @@ export class CanvasRenderer {
       changed = true;
     }
 
-    if (screenTop < margin) {
-      this.panY += margin - screenTop;
+    if (screenTop < topMargin) {
+      this.panY += topMargin - screenTop;
       changed = true;
     } else if (screenBottom > rect.height - margin) {
       this.panY -= screenBottom - (rect.height - margin);
@@ -911,7 +1242,7 @@ export class CanvasRenderer {
     }
 
     if (changed) {
-      this.applyTransformFn();
+      this.applyAnimatedTransform();
       this.notifyViewportChange();
     }
   }
@@ -946,7 +1277,7 @@ export class CanvasRenderer {
     if (e.key === " " || e.key === "Enter") {
       if (currentNode.children.length > 0) {
         e.preventDefault();
-        opts.onToggleExpand(currentNode.id);
+        this.triggerToggleExpand(currentNode.id);
       }
       return;
     }
@@ -969,7 +1300,7 @@ export class CanvasRenderer {
           // 根节点在左右平衡布局下，左右方向键分别优先进对应侧的第一个子节点
           const sideDir = e.key === "ArrowLeft" ? "left" : "right";
           if (!opts.expandedIds.has(currentNode.id) && currentNode.children.length > 0) {
-            opts.onToggleExpand(currentNode.id);
+            this.triggerToggleExpand(currentNode.id);
             return;
           }
           const sideMatch = currentNode.children.find(
@@ -978,7 +1309,7 @@ export class CanvasRenderer {
           nextNode = sideMatch ?? currentNode.children[0] ?? null;
         } else if (currentNode.children.length > 0) {
           if (!opts.expandedIds.has(currentNode.id)) {
-            opts.onToggleExpand(currentNode.id);
+            this.triggerToggleExpand(currentNode.id);
             return;
           }
           nextNode = currentNode.children[0] ?? null;
@@ -1123,6 +1454,8 @@ export class CanvasRenderer {
           const childPlacedY = childY + (c.subtreeH - c.h) / 2;
           const childX = dir === "right" ? x + m.w + hGap : x - hGap - c.w;
           edges.push({
+            fromId: m.node.id,
+            toId: c.node.id,
             fromX: dir === "right" ? x + m.w : x,
             fromY: nodeY + m.h / 2,
             toX: dir === "right" ? childX : childX + c.w,
@@ -1169,6 +1502,8 @@ export class CanvasRenderer {
         const childPlacedY = rY + (c.subtreeH - c.h) / 2;
         const childX = rootM.w + hGap;
         edges.push({
+          fromId: rootM.node.id,
+          toId: c.node.id,
           fromX: rootM.w,
           fromY: rootY + rootM.h / 2,
           toX: childX,
@@ -1184,6 +1519,8 @@ export class CanvasRenderer {
         const childPlacedY = lY + (c.subtreeH - c.h) / 2;
         const childX = -hGap - c.w;
         edges.push({
+          fromId: rootM.node.id,
+          toId: c.node.id,
           fromX: 0,
           fromY: rootY + rootM.h / 2,
           toX: childX + c.w,
@@ -1226,6 +1563,389 @@ export class CanvasRenderer {
     };
   }
 
+  /**
+   * 计算折叠/展开后的按需智能入镜视口坐标（绝不修改当前缩放比例 scale）：
+   * - 展开时：若直接子节点已全部在视口内则原地不动；若溢屏但放得下则最小距离平滑平移完整露出；
+   *   若子节点总高度超出视口高度，则将最上方第一个子节点对齐至上可视边界（留 36px 边距）。
+   * - 折叠时：若父节点仍在舒适区内且导图未大面积漂出视口则原地不动；否则平滑带回视口舒适位置。
+   */
+  private computeSmartToggleViewport(
+    expanding: boolean,
+    anchorItem: LayoutItem,
+    layout: TreeLayoutResult,
+    viewport: HTMLElement,
+    vw: number,
+    vh: number,
+    anchoredPanX: number,
+    anchoredPanY: number
+  ): { panX: number; panY: number } {
+    const margin = 36;
+    const topMargin = this.getTopSafeMargin(viewport);
+    const bottomMargin = 44;
+    const s = this.scale;
+    const availW = Math.max(vw - margin * 2, 120);
+    const availH = Math.max(vh - topMargin - bottomMargin, 100);
+
+    let targetPanX = anchoredPanX;
+    let targetPanY = anchoredPanY;
+
+    if (expanding) {
+      const directChildren: LayoutItem[] = [];
+      for (const child of anchorItem.node.children) {
+        const ci = this.lastItemMap.get(child.id);
+        if (ci) directChildren.push(ci);
+      }
+      if (directChildren.length === 0) {
+        return { panX: anchoredPanX, panY: anchoredPanY };
+      }
+
+      let childMinX = Infinity;
+      let childMaxX = -Infinity;
+      let childMinY = Infinity;
+      let childMaxY = -Infinity;
+      for (const c of directChildren) {
+        childMinX = Math.min(childMinX, c.x);
+        childMaxX = Math.max(childMaxX, c.x + c.w);
+        childMinY = Math.min(childMinY, c.y);
+        childMaxY = Math.max(childMaxY, c.y + c.h);
+      }
+
+      const groupMinX = Math.min(anchorItem.x, childMinX);
+      const groupMaxX = Math.max(anchorItem.x + anchorItem.w, childMaxX);
+
+      const childScreenMinX = anchoredPanX + childMinX * s;
+      const childScreenMaxX = anchoredPanX + childMaxX * s;
+      const childScreenMinY = anchoredPanY + childMinY * s;
+      const childScreenMaxY = anchoredPanY + childMaxY * s;
+      const childScreenW = childScreenMaxX - childScreenMinX;
+      const childScreenH = childScreenMaxY - childScreenMinY;
+
+      const groupScreenMinX = anchoredPanX + groupMinX * s;
+      const groupScreenMaxX = anchoredPanX + groupMaxX * s;
+      const groupScreenW = groupScreenMaxX - groupScreenMinX;
+
+      // 纵向：已在视口内则不动；放得下则最小平移完整入镜；超长分支则首个子节点对齐上边界（自动避让顶栏浮窗）
+      if (childScreenMinY < topMargin || childScreenMaxY > vh - bottomMargin) {
+        if (childScreenH <= availH) {
+          if (childScreenMinY < topMargin) {
+            targetPanY = anchoredPanY + (topMargin - childScreenMinY);
+          } else if (childScreenMaxY > vh - bottomMargin) {
+            targetPanY = anchoredPanY - (childScreenMaxY - (vh - bottomMargin));
+          }
+        } else {
+          targetPanY = topMargin - childMinY * s;
+        }
+      }
+
+      // 横向：已在视口内则不动；优先同时容纳父子，放不下则优先保证子节点可见
+      if (childScreenMinX < margin || childScreenMaxX > vw - margin) {
+        if (groupScreenW <= availW) {
+          if (groupScreenMinX < margin) {
+            targetPanX = anchoredPanX + (margin - groupScreenMinX);
+          } else if (groupScreenMaxX > vw - margin) {
+            targetPanX = anchoredPanX - (groupScreenMaxX - (vw - margin));
+          }
+        } else if (childScreenW <= availW) {
+          if (childScreenMinX < margin) {
+            targetPanX = anchoredPanX + (margin - childScreenMinX);
+          } else if (childScreenMaxX > vw - margin) {
+            targetPanX = anchoredPanX - (childScreenMaxX - (vw - margin));
+          }
+        } else {
+          const primaryDir = directChildren[0]?.direction ?? anchorItem.direction;
+          targetPanX =
+            primaryDir === "left"
+              ? vw - margin - childMaxX * s
+              : margin - childMinX * s;
+        }
+      }
+
+      return { panX: targetPanX, panY: targetPanY };
+    }
+
+    // 折叠时：先检查父节点是否越界，再检查整棵剩余导图是否因大幅收缩而漂离视口中心
+    const pMinX = anchoredPanX + anchorItem.x * s;
+    const pMaxX = anchoredPanX + (anchorItem.x + anchorItem.w) * s;
+    const pMinY = anchoredPanY + anchorItem.y * s;
+    const pMaxY = anchoredPanY + (anchorItem.y + anchorItem.h) * s;
+
+    const treeScreenMinX = anchoredPanX;
+    const treeScreenMaxX = anchoredPanX + layout.width * s;
+    const treeScreenMinY = anchoredPanY;
+    const treeScreenMaxY = anchoredPanY + layout.height * s;
+
+    const treeMostlyOffscreen =
+      treeScreenMaxY < vh * 0.28 ||
+      treeScreenMinY > vh * 0.72 ||
+      treeScreenMaxX < vw * 0.28 ||
+      treeScreenMinX > vw * 0.72;
+
+    if (treeMostlyOffscreen) {
+      targetPanX = vw / 2 - (anchorItem.x + anchorItem.w / 2) * s;
+      targetPanY =
+        topMargin + (availH - anchorItem.h * s) / 2 - anchorItem.y * s;
+      return { panX: targetPanX, panY: targetPanY };
+    }
+
+    if (pMinX < margin) {
+      targetPanX = anchoredPanX + (margin - pMinX);
+    } else if (pMaxX > vw - margin) {
+      targetPanX = anchoredPanX - (pMaxX - (vw - margin));
+    }
+
+    if (pMinY < topMargin) {
+      targetPanY = anchoredPanY + (topMargin - pMinY);
+    } else if (pMaxY > vh - bottomMargin) {
+      targetPanY = anchoredPanY - (pMaxY - (vh - bottomMargin));
+    }
+
+    return { panX: targetPanX, panY: targetPanY };
+  }
+
+  /**
+   * 执行分支折叠/展开物理动画：
+   * - 原有兄弟节点使用 FLIP 从旧屏幕位置平滑让位/回拢（opacity 恒为 1，绝不闪烁）；
+   * - 新展开子树节点与连线从父节点对应方向边缘伸缩长出；
+   * - 被折叠子树通过轻量幽灵层沿对应方向缩回父节点边缘后销毁。
+   */
+  private playToggleBranchAnimation(
+    stage: HTMLElement,
+    svgNS: "http://www.w3.org/2000/svg",
+    action: PendingToggleAction,
+    anchorItem: LayoutItem,
+    layoutItems: LayoutItem[],
+    domEntryMap: Map<string, VisibleDomEntry>,
+    edgeEntries: Array<{ edge: LayoutEdge; path: SVGPathElement }>,
+    panDeltaStageX: number,
+    panDeltaStageY: number,
+    onAnimateFrame?: () => void
+  ): void {
+    const easeExpand = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const easeCollapse = "cubic-bezier(0.4, 0, 0.2, 1)";
+    const invertMap = new Map<string, { dx: number; dy: number }>();
+
+    const flipNodes: HTMLElement[] = [];
+    const expandingNodes: HTMLElement[] = [];
+    const flipEdges: SVGPathElement[] = [];
+    const expandingEdges: SVGPathElement[] = [];
+    const fadeEdges: SVGPathElement[] = [];
+
+    // 1. 节点初始帧设置（FLIP 反向偏移 / 新子树缩在父节点出线口）
+    for (const item of layoutItems) {
+      const entry = domEntryMap.get(item.node.id);
+      if (!entry) continue;
+      const prev = action.prevItems.get(item.node.id);
+      if (prev) {
+        const dx = prev.x - item.x + panDeltaStageX;
+        const dy = prev.y - item.y + panDeltaStageY;
+        invertMap.set(item.node.id, { dx, dy });
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          entry.el.style.transition = "none";
+          entry.el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          flipNodes.push(entry.el);
+        }
+      } else {
+        const isRight = item.direction === "right";
+        const originX = isRight ? anchorItem.x + anchorItem.w : anchorItem.x;
+        const originY = anchorItem.y + anchorItem.h / 2;
+        const targetEdgeX = isRight ? item.x : item.x + item.w;
+        const targetCenterY = item.y + item.h / 2;
+        const fromX = originX - targetEdgeX;
+        const fromY = originY - targetCenterY;
+
+        entry.el.style.transition = "none";
+        entry.el.style.transformOrigin = isRight ? "0% 50%" : "100% 50%";
+        entry.el.style.transform = `translate3d(${fromX}px, ${fromY}px, 0) scale(0.76)`;
+        entry.el.style.opacity = "0";
+        expandingNodes.push(entry.el);
+      }
+    }
+
+    // 2. 连线初始帧设置（新连线从父节点出线口伸缩；同位移子树内连线随节点刚体平移）
+    for (const { edge, path } of edgeEntries) {
+      const isNewEdge = !action.prevItems.has(edge.toId);
+      if (isNewEdge) {
+        const toItem = this.lastItemMap.get(edge.toId);
+        const isRight = (toItem?.direction ?? "right") === "right";
+        const originX = isRight ? anchorItem.x + anchorItem.w : anchorItem.x;
+        const originY = anchorItem.y + anchorItem.h / 2;
+        path.style.transition = "none";
+        path.style.transformOrigin = `${originX}px ${originY}px`;
+        path.style.transform = "scale(0.05, 0.25)";
+        path.style.opacity = "0";
+        expandingEdges.push(path);
+      } else {
+        const invFrom = invertMap.get(edge.fromId);
+        const invTo = invertMap.get(edge.toId);
+        if (
+          invFrom &&
+          invTo &&
+          Math.abs(invFrom.dx - invTo.dx) < 0.5 &&
+          Math.abs(invFrom.dy - invTo.dy) < 0.5
+        ) {
+          if (Math.abs(invTo.dx) > 0.5 || Math.abs(invTo.dy) > 0.5) {
+            path.style.transition = "none";
+            path.style.transform = `translate3d(${invTo.dx}px, ${invTo.dy}px, 0)`;
+            flipEdges.push(path);
+          }
+        } else if (
+          (invFrom && (Math.abs(invFrom.dx) > 0.5 || Math.abs(invFrom.dy) > 0.5)) ||
+          (invTo && (Math.abs(invTo.dx) > 0.5 || Math.abs(invTo.dy) > 0.5))
+        ) {
+          path.style.transition = "none";
+          path.style.opacity = "0.2";
+          fadeEdges.push(path);
+        }
+      }
+    }
+
+    // 3. 若为折叠操作，挂载轻量幽灵层准备向父节点方向收缩
+    let ghostLayer: HTMLElement | null = null;
+    const ghostNodeTargets: Array<{
+      el: HTMLElement;
+      toX: number;
+      toY: number;
+      origin: string;
+    }> = [];
+    const ghostEdgePaths: Array<{
+      path: SVGPathElement;
+      originX: number;
+      originY: number;
+    }> = [];
+
+    if (!action.expanding && action.collapseGhosts) {
+      ghostLayer = document.createElement("div");
+      ghostLayer.addClass("mms-collapse-ghosts");
+      ghostLayer.style.left = `${anchorItem.x}px`;
+      ghostLayer.style.top = `${anchorItem.y}px`;
+      const baseSvg = stage.querySelector(".mms-edges-svg");
+      if (baseSvg && baseSvg.nextSibling) {
+        stage.insertBefore(ghostLayer, baseSvg.nextSibling);
+      } else {
+        stage.appendChild(ghostLayer);
+      }
+      this.activeGhostLayer = ghostLayer;
+
+      if (action.collapseGhosts.edges.length > 0) {
+        const ghostSvg = document.createElementNS(svgNS, "svg");
+        ghostSvg.setAttribute("class", "mms-ghost-edges-svg");
+        ghostLayer.appendChild(ghostSvg);
+        for (const ge of action.collapseGhosts.edges) {
+          const p = document.createElementNS(svgNS, "path");
+          p.setAttribute("d", ge.d);
+          p.setAttribute("class", `mms-edge depth-${Math.min(ge.depth, 4)}`);
+          ghostSvg.appendChild(p);
+          const originX = ge.direction === "right" ? anchorItem.w : 0;
+          const originY = anchorItem.h / 2;
+          ghostEdgePaths.push({ path: p, originX, originY });
+        }
+      }
+
+      for (const gn of action.collapseGhosts.nodes) {
+        const isRight = gn.direction === "right";
+        gn.el.style.left = `${gn.relX}px`;
+        gn.el.style.top = `${gn.relY}px`;
+        ghostLayer.appendChild(gn.el);
+
+        const originRelX = isRight ? anchorItem.w : 0;
+        const originRelY = anchorItem.h / 2;
+        const nodeEdgeX = isRight ? gn.relX : gn.relX + gn.w;
+        const nodeCenterY = gn.relY + gn.h / 2;
+        ghostNodeTargets.push({
+          el: gn.el,
+          toX: originRelX - nodeEdgeX,
+          toY: originRelY - nodeCenterY,
+          origin: isRight ? "0% 50%" : "100% 50%",
+        });
+      }
+    }
+
+    const hasAnyAnim =
+      flipNodes.length > 0 ||
+      expandingNodes.length > 0 ||
+      flipEdges.length > 0 ||
+      expandingEdges.length > 0 ||
+      fadeEdges.length > 0 ||
+      ghostNodeTargets.length > 0 ||
+      Boolean(onAnimateFrame);
+    if (!hasAnyAnim) return;
+
+    // 强制提交首帧初始样式，再在下一帧启动过渡动画
+    void stage.offsetWidth;
+
+    this.toggleAnimRafId = requestAnimationFrame(() => {
+      this.toggleAnimRafId = null;
+      onAnimateFrame?.();
+
+      for (const el of flipNodes) {
+        el.style.transition = `transform 220ms ${easeExpand}`;
+        el.style.transform = "translate3d(0, 0, 0)";
+      }
+      for (const el of expandingNodes) {
+        el.style.transition = `transform 220ms ${easeExpand}, opacity 160ms ease-out`;
+        el.style.transform = "translate3d(0, 0, 0) scale(1)";
+        el.style.opacity = "1";
+      }
+      for (const p of flipEdges) {
+        p.style.transition = `transform 220ms ${easeExpand}`;
+        p.style.transform = "translate3d(0, 0, 0)";
+      }
+      for (const p of expandingEdges) {
+        p.style.transition = `transform 220ms ${easeExpand}, opacity 160ms ease-out`;
+        p.style.transform = "scale(1, 1)";
+        p.style.opacity = "";
+      }
+      for (const p of fadeEdges) {
+        p.style.transition = "opacity 180ms ease-out";
+        p.style.opacity = "";
+      }
+      for (const gn of ghostNodeTargets) {
+        gn.el.style.transformOrigin = gn.origin;
+        gn.el.style.transition = `transform 190ms ${easeCollapse}, opacity 150ms ease-in`;
+        gn.el.style.transform = `translate3d(${gn.toX}px, ${gn.toY}px, 0) scale(0.74)`;
+        gn.el.style.opacity = "0";
+      }
+      for (const ge of ghostEdgePaths) {
+        ge.path.style.transformOrigin = `${ge.originX}px ${ge.originY}px`;
+        ge.path.style.transition = `transform 190ms ${easeCollapse}, opacity 140ms ease-in`;
+        ge.path.style.transform = "scale(0.05, 0.25)";
+        ge.path.style.opacity = "0";
+      }
+
+      this.toggleAnimCleanupTimer = setTimeout(() => {
+        this.toggleAnimCleanupTimer = null;
+        for (const el of flipNodes) {
+          el.style.transition = "";
+          el.style.transform = "";
+        }
+        for (const el of expandingNodes) {
+          el.style.transition = "";
+          el.style.transform = "";
+          el.style.transformOrigin = "";
+          el.style.opacity = "";
+        }
+        for (const p of flipEdges) {
+          p.style.transition = "";
+          p.style.transform = "";
+        }
+        for (const p of expandingEdges) {
+          p.style.transition = "";
+          p.style.transform = "";
+          p.style.transformOrigin = "";
+          p.style.opacity = "";
+        }
+        for (const p of fadeEdges) {
+          p.style.transition = "";
+          p.style.opacity = "";
+        }
+        if (ghostLayer && ghostLayer === this.activeGhostLayer) {
+          ghostLayer.remove();
+          this.activeGhostLayer = null;
+        }
+      }, 250);
+    });
+  }
+
   private renderInspector(
     viewport: HTMLElement,
     node: MindNode,
@@ -1233,8 +1953,10 @@ export class CanvasRenderer {
     onOpenLink?: (href: string, node: MindNode) => void,
     getInspectorAction?: (
       node: MindNode
-    ) => { label: string; onClick: () => void } | null
+    ) => { label: string; onClick: () => void } | null,
+    animate = true
   ): void {
+    const shouldAnimate = animate && this.lastInspectorNodeId !== node.id;
     this.clearInspector(viewport);
     const labels = node.labels ?? [];
     const links =
@@ -1249,7 +1971,10 @@ export class CanvasRenderer {
     );
     if (!hasMeta && !onFocusSubtree && !customAction) return;
 
-    const panel = viewport.createDiv({ cls: "mms-inspector" });
+    this.lastInspectorNodeId = node.id;
+    const panel = viewport.createDiv({
+      cls: shouldAnimate ? "mms-inspector is-entering" : "mms-inspector",
+    });
     panel.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
     });
